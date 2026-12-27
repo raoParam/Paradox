@@ -1,5 +1,11 @@
 import { clearHighScores, loadHighScores, saveSettings } from '../game/state.ts';
-import type { GameScreen, GameSettings, HighScoreEntry, HudSnapshot } from '../game/types.ts';
+import type {
+  AbilityId,
+  GameScreen,
+  GameSettings,
+  HighScoreEntry,
+  HudSnapshot,
+} from '../game/types.ts';
 
 export interface ScreensActions {
   onPlay: () => void;
@@ -7,6 +13,7 @@ export interface ScreensActions {
   onResume: () => void;
   onRestart: () => void;
   onMenu: () => void;
+  onChooseAbility: (abilityId: AbilityId) => void;
   onSettingsChange: (next: GameSettings) => void;
   getSettings: () => GameSettings;
 }
@@ -21,16 +28,11 @@ export interface ScreensView {
 function escapeHtml(str: string): string {
   return str.replace(/[&<>"']/g, (ch) => {
     switch (ch) {
-      case '&':
-        return '&amp;';
-      case '<':
-        return '&lt;';
-      case '>':
-        return '&gt;';
-      case '"':
-        return '&quot;';
-      default:
-        return '&#39;';
+      case '&': return '&amp;';
+      case '<': return '&lt;';
+      case '>': return '&gt;';
+      case '"': return '&quot;';
+      default: return '&#39;';
     }
   });
 }
@@ -48,7 +50,6 @@ function formatDate(iso: string): string {
 }
 
 export function createScreens(actions: ScreensActions): ScreensView {
-  // HUD
   const hud = document.createElement('header');
   hud.className = 'hud hidden';
   hud.innerHTML = `
@@ -75,10 +76,11 @@ export function createScreens(actions: ScreensActions): ScreensView {
         <button class="hud-pause-btn" type="button" aria-label="Pause" data-pause>II</button>
       </div>
     </div>
-    <div class="hud-row">
-      <div class="hud-cooldowns">
-        <div class="cd-pill"><div class="cd-pill-fill" data-atk-cd></div><span class="cd-pill-label">PULSE</span></div>
-        <div class="cd-pill dash"><div class="cd-pill-fill" data-dash-cd></div><span class="cd-pill-label">DASH</span></div>
+    <div class="hud-row hud-subrow">
+      <div class="hud-badges">
+        <span class="hud-badge anomaly hidden" data-anomaly></span>
+        <span class="hud-badge combo hidden" data-combo></span>
+        <span class="hud-badge passive hidden" data-passives></span>
         <span class="hud-echoes" data-echoes></span>
       </div>
       <div class="hud-score">SCORE <strong data-score>0</strong></div>
@@ -92,12 +94,12 @@ export function createScreens(actions: ScreensActions): ScreensView {
   const timerEl = hud.querySelector<HTMLElement>('[data-timer]')!;
   const scoreEl = hud.querySelector<HTMLElement>('[data-score]')!;
   const echoesEl = hud.querySelector<HTMLElement>('[data-echoes]')!;
-  const atkCdEl = hud.querySelector<HTMLElement>('[data-atk-cd]')!;
-  const dashCdEl = hud.querySelector<HTMLElement>('[data-dash-cd]')!;
+  const anomalyEl = hud.querySelector<HTMLElement>('[data-anomaly]')!;
+  const comboEl = hud.querySelector<HTMLElement>('[data-combo]')!;
+  const passivesEl = hud.querySelector<HTMLElement>('[data-passives]')!;
   const pipEls = Array.from(hud.querySelectorAll<HTMLElement>('[data-pip]'));
   hud.querySelector<HTMLButtonElement>('[data-pause]')!.addEventListener('click', actions.onPause);
 
-  // Modal Overlay
   const overlay = document.createElement('div');
   overlay.className = 'overlay';
 
@@ -110,7 +112,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
     overlay.innerHTML = `
       <div class="panel menu-panel">
         <div class="brand-mark">
-          <span class="brand-kicker">6 TIMELINES · 90 SECONDS</span>
+          <span class="brand-kicker">POWER &amp; CHAOS · 6 TIMELINES</span>
           <h1 class="brand-title">PARADOX</h1>
           <p class="brand-sub">Fight Your Past</p>
         </div>
@@ -158,20 +160,22 @@ export function createScreens(actions: ScreensActions): ScreensView {
       <div class="panel">
         <div class="panel-heading">
           <h2>How To Play</h2>
-          <span class="tag">BRIEFING</span>
+          <span class="tag">POWER &amp; CHAOS</span>
         </div>
         <ul class="howto-list">
-          <li><span class="dot amber"></span><span>Collect all <strong>3 amber shards</strong> before each 15-second timeline expires. Missing one ends the run.</span></li>
-          <li><span class="dot crimson"></span><span>Every new timeline spawns a <strong>crimson clone</strong> replaying your exact movements, dashes, and attacks from earlier timelines — all simultaneously.</span></li>
-          <li><span class="dot emerald"></span><span>Your <strong>radial pulse</strong> temporarily disables clone damage without stopping their recorded movement.</span></li>
-          <li><span class="dot slate"></span><span><strong>Dash</strong> grants brief invulnerability and crosses tight gaps. You also get brief spawn protection at every timeline shift.</span></li>
-          <li><span class="dot emerald"></span><span>Your <strong>100 HP</strong> persists across all 6 timelines. Survive <strong>90 seconds</strong> to break the loop.</span></li>
+          <li><span class="dot amber"></span><span>Collect <strong>3 amber shards</strong> before each 15-second timeline ends. Chain pickups quickly for score combos.</span></li>
+          <li><span class="dot crimson"></span><span>Each new timeline adds a distinct <strong>past clone</strong> replaying your exact movements, dashes, pulses, lasers, and bombs.</span></li>
+          <li><span class="dot emerald"></span><span>Between timelines, choose <strong>1 of 3 ability cards</strong>. Offensive abilities are recorded and replayed by future clones with original stats.</span></li>
+          <li><span class="dot slate"></span><span>After Timeline 1, a random <strong>timeline anomaly</strong> warps the arena — Black Hole, Darkness, Shrinking Arena, Frozen Ground, Meteors, or Glitch Portals.</span></li>
+          <li><span class="dot emerald"></span><span>Brush past active clones for <strong>Near-Miss bonuses</strong>. Survive all 6 timelines (90s) to win.</span></li>
         </ul>
         <div class="key-legend">
           <span><span class="kbd">WASD</span>Move</span>
           <span><span class="kbd">SPACE</span>Pulse</span>
           <span><span class="kbd">SHIFT</span>Dash</span>
-          <span><span class="kbd">ESC/P</span>Pause</span>
+          <span><span class="kbd">E</span>Ability</span>
+          <span><span class="kbd">1-3</span>Card</span>
+          <span><span class="kbd">ESC</span>Pause</span>
         </div>
         <button class="btn" type="button" data-action="back">BACK</button>
       </div>
@@ -242,6 +246,10 @@ export function createScreens(actions: ScreensActions): ScreensView {
             <input id="opt-vol" type="range" min="0" max="1" step="0.05" value="${s.volume}" />
           </div>
           <div class="setting-row">
+            <label for="opt-vibe">Vibration<small>Subtle haptic feedback on mobile</small></label>
+            <input id="opt-vibe" class="toggle" type="checkbox" ${s.vibrationEnabled ? 'checked' : ''} />
+          </div>
+          <div class="setting-row">
             <label for="opt-shake">Screen Shake<small>Impact and shift feedback</small></label>
             <input id="opt-shake" class="toggle" type="checkbox" ${s.screenShake ? 'checked' : ''} />
           </div>
@@ -273,6 +281,9 @@ export function createScreens(actions: ScreensActions): ScreensView {
       volLabel.textContent = `${Math.round(val * 100)}%`;
       commit({ volume: val });
     });
+    overlay.querySelector<HTMLInputElement>('#opt-vibe')?.addEventListener('change', (e) => {
+      commit({ vibrationEnabled: (e.target as HTMLInputElement).checked });
+    });
     overlay.querySelector<HTMLInputElement>('#opt-shake')?.addEventListener('change', (e) => {
       commit({ screenShake: (e.target as HTMLInputElement).checked });
     });
@@ -285,6 +296,53 @@ export function createScreens(actions: ScreensActions): ScreensView {
     overlay.querySelector('[data-action="back"]')?.addEventListener('click', () => {
       currentModal = 'main';
       renderMainMenu();
+    });
+  };
+
+  const renderAbilityChoice = (snap: HudSnapshot) => {
+    const cardsHtml = snap.abilityChoices
+      .map(
+        (card, i) => `
+      <button
+        class="ability-card"
+        type="button"
+        data-ability="${escapeHtml(card.id)}"
+        style="--card-accent: ${escapeHtml(card.accent)}"
+      >
+        <div class="ability-card-top">
+          <span class="ability-icon">${escapeHtml(card.icon)}</span>
+          <span class="ability-tag">${escapeHtml(card.tag)}</span>
+        </div>
+        <div class="ability-name">${escapeHtml(card.name)}</div>
+        <p class="ability-desc">${escapeHtml(card.description)}</p>
+        <div class="ability-foot">
+          <span class="ability-tradeoff">${escapeHtml(card.tradeoff)}</span>
+          <span class="ability-key">${i + 1}</span>
+        </div>
+      </button>`
+      )
+      .join('');
+
+    const slotNote = snap.activeAbilityName
+      ? `Equipped active: <strong>${escapeHtml(snap.activeAbilityName)}</strong> (picking a new ACTIVE replaces it)`
+      : 'Choose an upgrade before Timeline 0' + (snap.timeline + 1) + ' begins';
+
+    overlay.innerHTML = `
+      <div class="panel ability-panel">
+        <div class="panel-heading">
+          <h2>Timeline 0${snap.timeline} Cleared</h2>
+          <span class="tag">CHOOSE ONE</span>
+        </div>
+        <p class="end-reason">${slotNote}</p>
+        <div class="ability-grid">${cardsHtml}</div>
+      </div>
+    `;
+
+    overlay.querySelectorAll<HTMLButtonElement>('[data-ability]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.ability as AbilityId;
+        if (id) actions.onChooseAbility(id);
+      });
     });
   };
 
@@ -333,20 +391,28 @@ export function createScreens(actions: ScreensActions): ScreensView {
             <strong>${st.timelinesSurvived} / ${snap.totalTimelines}</strong>
           </div>
           <div class="stat-box">
-            <span>Survived</span>
-            <strong>${st.totalTimeSec.toFixed(1)}s</strong>
+            <span>Shards</span>
+            <strong>${st.shardsCollectedTotal}</strong>
           </div>
           <div class="stat-box">
             <span>HP Left</span>
             <strong>${st.hpRemaining}</strong>
           </div>
           <div class="stat-box">
-            <span>Shards</span>
-            <strong>${st.shardsCollectedTotal}</strong>
+            <span>Near Misses</span>
+            <strong>${st.nearMisses}</strong>
+          </div>
+          <div class="stat-box">
+            <span>Max Combo</span>
+            <strong>x${Math.max(1, st.maxCombo)}</strong>
           </div>
           <div class="stat-box">
             <span>Echoes Stunned</span>
             <strong>${st.clonesDisabled}</strong>
+          </div>
+          <div class="stat-box">
+            <span>Abilities Used</span>
+            <strong>${st.abilitiesUsed}</strong>
           </div>
         </div>
         <div class="btn-grid">
@@ -380,22 +446,52 @@ export function createScreens(actions: ScreensActions): ScreensView {
         pipEls[i].classList.toggle('filled', i < snap.shardsCollected);
       }
 
-      atkCdEl.style.transform = `scaleX(${Math.max(0, 1 - snap.attackCooldownRatio)})`;
-      dashCdEl.style.transform = `scaleX(${Math.max(0, 1 - snap.dashCooldownRatio)})`;
+      // Active anomaly chip
+      if (snap.activeAnomaly) {
+        anomalyEl.classList.remove('hidden');
+        anomalyEl.textContent = `${snap.activeAnomaly.icon} ${snap.activeAnomaly.name}`;
+        anomalyEl.style.borderColor = snap.activeAnomaly.accent;
+        anomalyEl.style.color = snap.activeAnomaly.accent;
+      } else {
+        anomalyEl.classList.add('hidden');
+      }
+
+      // Combo pill
+      if (snap.combo >= 2) {
+        comboEl.classList.remove('hidden');
+        comboEl.textContent = `x${snap.combo}`;
+      } else {
+        comboEl.classList.add('hidden');
+      }
+
+      // Passive badge summary
+      const magCount = snap.passiveAbilities.filter((p) => p === 'magnetic_field').length;
+      const hasRef = snap.passiveAbilities.includes('reflect');
+      const passiveTags: string[] = [];
+      if (magCount > 0) passiveTags.push(magCount > 1 ? `MAG×${magCount}` : 'MAG');
+      if (hasRef) passiveTags.push(snap.reflectReady ? 'REF' : 'REF…');
+      if (snap.timeFrozen) passiveTags.push('FROZEN');
+      if (snap.ghostActive) passiveTags.push('GHOST');
+      if (passiveTags.length > 0) {
+        passivesEl.classList.remove('hidden');
+        passivesEl.textContent = passiveTags.join(' · ');
+      } else {
+        passivesEl.classList.add('hidden');
+      }
 
       const totalEchoes = snap.activeClones + snap.disabledClones;
       echoesEl.textContent =
         totalEchoes === 0
           ? ''
           : snap.disabledClones > 0
-            ? `${snap.activeClones} ECHO · ${snap.disabledClones} STUN`
+            ? `${snap.activeClones}·${snap.disabledClones} STUN`
             : `${totalEchoes} ECHO${totalEchoes > 1 ? 'ES' : ''}`;
     },
     showScreen(screen: GameScreen, snap: HudSnapshot) {
       lastSnapshot = snap;
-      const isPlaying = screen === 'playing';
-      hud.classList.toggle('hidden', !isPlaying && screen !== 'paused');
-      overlay.classList.toggle('hidden', isPlaying);
+      const isHudVisible = screen === 'playing' || screen === 'paused' || screen === 'ability_choice';
+      hud.classList.toggle('hidden', !isHudVisible);
+      overlay.classList.toggle('hidden', screen === 'playing');
 
       if (screen === 'menu') {
         if (currentModal === 'howto') renderHowTo();
@@ -404,6 +500,8 @@ export function createScreens(actions: ScreensActions): ScreensView {
         else renderMainMenu();
       } else if (screen === 'paused') {
         renderPause(lastSnapshot);
+      } else if (screen === 'ability_choice') {
+        renderAbilityChoice(lastSnapshot);
       } else if (screen === 'victory') {
         currentModal = 'main';
         renderEndScreen(true, lastSnapshot);

@@ -2,7 +2,7 @@ import type { RecordedFrame, TimelineRecording } from './types.ts';
 
 /**
  * Deterministic fixed-timestep timeline recorder and synchronized playback engine.
- * Clones strictly replay recorded states by timeline-relative tick — never enemy AI.
+ * Clones strictly replay recorded states and immutable historical ability events — never enemy AI.
  */
 export class ReplayEngine {
   private recordings: TimelineRecording[] = [];
@@ -21,7 +21,10 @@ export class ReplayEngine {
   }
 
   public recordFrame(frame: RecordedFrame): void {
-    this.activeFrames.push({ ...frame });
+    this.activeFrames.push({
+      ...frame,
+      abilityEvent: frame.abilityEvent ? { ...frame.abilityEvent } : undefined,
+    });
   }
 
   public commitTimeline(): TimelineRecording {
@@ -46,10 +49,6 @@ export class ReplayEngine {
     return this.activeFrames.length;
   }
 
-  /**
-   * Sample a previously recorded timeline at the exact synchronized timeline-relative tick.
-   * Returns null if recording index does not exist or tick is out of range.
-   */
   public sample(recordingIndex: number, tick: number): RecordedFrame | null {
     const rec = this.recordings[recordingIndex];
     if (!rec || rec.frames.length === 0) return null;

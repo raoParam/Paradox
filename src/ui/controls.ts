@@ -9,7 +9,54 @@ export interface TouchControlsView {
   destroy: () => void;
 }
 
-export function createTouchControls(input: InputController, onUnlockAudio: () => void): TouchControlsView {
+const RING_RADIUS = 46;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+function buildCircularButton(
+  kindClass: string,
+  ariaLabel: string,
+  label: string,
+  keyHint: string
+): {
+  button: HTMLButtonElement;
+  ring: SVGCircleElement;
+  labelEl: HTMLElement;
+  iconEl: HTMLElement;
+} {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `action-btn ${kindClass}`;
+  button.setAttribute('aria-label', ariaLabel);
+  button.innerHTML = `
+    <svg class="cd-ring-svg" viewBox="0 0 100 100" aria-hidden="true">
+      <circle class="cd-ring-track" cx="50" cy="50" r="${RING_RADIUS}" />
+      <circle class="cd-ring-progress" cx="50" cy="50" r="${RING_RADIUS}"
+        stroke-dasharray="${RING_CIRCUMFERENCE.toFixed(2)}"
+        stroke-dashoffset="0" />
+    </svg>
+    <span class="btn-icon" data-icon></span>
+    <span class="btn-label" data-label>${label}</span>
+    <span class="btn-key">${keyHint}</span>
+  `;
+  return {
+    button,
+    ring: button.querySelector<SVGCircleElement>('.cd-ring-progress')!,
+    labelEl: button.querySelector<HTMLElement>('[data-label]')!,
+    iconEl: button.querySelector<HTMLElement>('[data-icon]')!,
+  };
+}
+
+function setRingProgress(circle: SVGCircleElement, cooldownRatio: number): void {
+  const clamped = Math.max(0, Math.min(1, cooldownRatio));
+  const readyFraction = 1 - clamped;
+  const offset = RING_CIRCUMFERENCE * (1 - readyFraction);
+  circle.style.strokeDashoffset = offset.toFixed(2);
+}
+
+export function createTouchControls(
+  input: InputController,
+  onUnlockAudio: () => void
+): TouchControlsView {
   const root = document.createElement('div');
   root.className = 'touch-controls hidden';
   root.setAttribute('aria-label', 'Touch Controls');
@@ -22,21 +69,12 @@ export function createTouchControls(input: InputController, onUnlockAudio: () =>
   const actionPad = document.createElement('div');
   actionPad.className = 'action-pad';
 
-  const dashBtn = document.createElement('button');
-  dashBtn.type = 'button';
-  dashBtn.className = 'action-btn dash';
-  dashBtn.setAttribute('aria-label', 'Dash');
-  dashBtn.innerHTML = `<div class="btn-cd"></div><span class="btn-label">DASH</span><span class="btn-key">SHIFT</span>`;
-  const dashCd = dashBtn.querySelector<HTMLElement>('.btn-cd')!;
+  // At most ONE additional active ability button alongside Dash & Pulse
+  const abilityCtrl = buildCircularButton('ability hidden', 'Active Ability', 'SKILL', 'E');
+  const dashCtrl = buildCircularButton('dash', 'Dash', 'DASH', 'SHIFT');
+  const attackCtrl = buildCircularButton('attack', 'Attack', 'PULSE', 'SPACE');
 
-  const attackBtn = document.createElement('button');
-  attackBtn.type = 'button';
-  attackBtn.className = 'action-btn attack';
-  attackBtn.setAttribute('aria-label', 'Attack');
-  attackBtn.innerHTML = `<div class="btn-cd"></div><span class="btn-label">PULSE</span><span class="btn-key">SPACE</span>`;
-  const attackCd = attackBtn.querySelector<HTMLElement>('.btn-cd')!;
-
-  actionPad.append(dashBtn, attackBtn);
+  actionPad.append(abilityCtrl.button, dashCtrl.button, attackCtrl.button);
   root.append(joyZone, actionPad);
 
   const MAX_RADIUS = 42;
@@ -71,20 +109,14 @@ export function createTouchControls(input: InputController, onUnlockAudio: () =>
     onUnlockAudio();
     if (input.getJoystickPointerId() !== null) return;
     updateJoystickCenter();
-    try {
-      joyZone.setPointerCapture(e.pointerId);
-    } catch {
-      // synthetic events may not support pointer capture
-    }
+    try { joyZone.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     applyJoystickVector(e.pointerId, e.clientX, e.clientY);
   };
-
   const onJoyMove = (e: PointerEvent) => {
     if (input.getJoystickPointerId() !== e.pointerId) return;
     e.preventDefault();
     applyJoystickVector(e.pointerId, e.clientX, e.clientY);
   };
-
   const onJoyUp = (e: PointerEvent) => {
     if (input.getJoystickPointerId() !== e.pointerId) return;
     e.preventDefault();
@@ -94,37 +126,40 @@ export function createTouchControls(input: InputController, onUnlockAudio: () =>
   const onAttackDown = (e: PointerEvent) => {
     e.preventDefault();
     onUnlockAudio();
-    try {
-      attackBtn.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-    attackBtn.classList.add('pressed');
+    try { attackCtrl.button.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    attackCtrl.button.classList.add('pressed');
     input.pressAttackPointer(e.pointerId);
   };
-
   const onAttackUp = (e: PointerEvent) => {
     e.preventDefault();
     input.releaseAttackPointer(e.pointerId);
-    if (!input.isAttackActive()) attackBtn.classList.remove('pressed');
+    if (!input.isAttackActive()) attackCtrl.button.classList.remove('pressed');
   };
 
   const onDashDown = (e: PointerEvent) => {
     e.preventDefault();
     onUnlockAudio();
-    try {
-      dashBtn.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-    dashBtn.classList.add('pressed');
+    try { dashCtrl.button.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    dashCtrl.button.classList.add('pressed');
     input.pressDashPointer(e.pointerId);
   };
-
   const onDashUp = (e: PointerEvent) => {
     e.preventDefault();
     input.releaseDashPointer(e.pointerId);
-    if (!input.isDashActive()) dashBtn.classList.remove('pressed');
+    if (!input.isDashActive()) dashCtrl.button.classList.remove('pressed');
+  };
+
+  const onAbilityDown = (e: PointerEvent) => {
+    e.preventDefault();
+    onUnlockAudio();
+    try { abilityCtrl.button.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    abilityCtrl.button.classList.add('pressed');
+    input.pressAbilityPointer(e.pointerId);
+  };
+  const onAbilityUp = (e: PointerEvent) => {
+    e.preventDefault();
+    input.releaseAbilityPointer(e.pointerId);
+    if (!input.isAbilityActive()) abilityCtrl.button.classList.remove('pressed');
   };
 
   joyZone.addEventListener('pointerdown', onJoyDown);
@@ -132,26 +167,52 @@ export function createTouchControls(input: InputController, onUnlockAudio: () =>
   joyZone.addEventListener('pointerup', onJoyUp);
   joyZone.addEventListener('pointercancel', onJoyUp);
 
-  attackBtn.addEventListener('pointerdown', onAttackDown);
-  attackBtn.addEventListener('pointerup', onAttackUp);
-  attackBtn.addEventListener('pointercancel', onAttackUp);
+  attackCtrl.button.addEventListener('pointerdown', onAttackDown);
+  attackCtrl.button.addEventListener('pointerup', onAttackUp);
+  attackCtrl.button.addEventListener('pointercancel', onAttackUp);
 
-  dashBtn.addEventListener('pointerdown', onDashDown);
-  dashBtn.addEventListener('pointerup', onDashUp);
-  dashBtn.addEventListener('pointercancel', onDashUp);
+  dashCtrl.button.addEventListener('pointerdown', onDashDown);
+  dashCtrl.button.addEventListener('pointerup', onDashUp);
+  dashCtrl.button.addEventListener('pointercancel', onDashUp);
+
+  abilityCtrl.button.addEventListener('pointerdown', onAbilityDown);
+  abilityCtrl.button.addEventListener('pointerup', onAbilityUp);
+  abilityCtrl.button.addEventListener('pointercancel', onAbilityUp);
+
+  let lastAbilityId: string | null = null;
 
   return {
     root,
     updateCooldowns(snapshot: HudSnapshot) {
-      attackCd.style.height = `${Math.round(snapshot.attackCooldownRatio * 100)}%`;
-      dashCd.style.height = `${Math.round(snapshot.dashCooldownRatio * 100)}%`;
+      setRingProgress(attackCtrl.ring, snapshot.attackCooldownRatio);
+      attackCtrl.button.classList.toggle('cooling', snapshot.attackCooldownRatio > 0.01);
+
+      setRingProgress(dashCtrl.ring, snapshot.dashCooldownRatio);
+      dashCtrl.button.classList.toggle('cooling', snapshot.dashCooldownRatio > 0.01);
+
+      const hasActive = snapshot.activeAbilityId !== null;
+      abilityCtrl.button.classList.toggle('hidden', !hasActive);
+      if (hasActive) {
+        if (snapshot.activeAbilityId !== lastAbilityId) {
+          lastAbilityId = snapshot.activeAbilityId;
+          abilityCtrl.iconEl.textContent = snapshot.activeAbilityIcon;
+          const shortName = snapshot.activeAbilityName.split(' ')[0].toUpperCase();
+          abilityCtrl.labelEl.textContent = shortName;
+          abilityCtrl.button.style.setProperty('--ability-accent', snapshot.activeAbilityAccent);
+          abilityCtrl.button.setAttribute('aria-label', snapshot.activeAbilityName);
+        }
+        setRingProgress(abilityCtrl.ring, snapshot.activeAbilityCooldownRatio);
+        abilityCtrl.button.classList.toggle('cooling', snapshot.activeAbilityCooldownRatio > 0.01);
+        abilityCtrl.button.classList.toggle('active-effect', snapshot.activeAbilityDurationRatio > 0);
+      }
     },
     setVisible(visible: boolean) {
       root.classList.toggle('hidden', !visible);
       if (!visible) {
         resetJoystick();
-        attackBtn.classList.remove('pressed');
-        dashBtn.classList.remove('pressed');
+        attackCtrl.button.classList.remove('pressed');
+        dashCtrl.button.classList.remove('pressed');
+        abilityCtrl.button.classList.remove('pressed');
       }
     },
     setLeftHanded(leftHanded: boolean) {
@@ -162,12 +223,15 @@ export function createTouchControls(input: InputController, onUnlockAudio: () =>
       joyZone.removeEventListener('pointermove', onJoyMove);
       joyZone.removeEventListener('pointerup', onJoyUp);
       joyZone.removeEventListener('pointercancel', onJoyUp);
-      attackBtn.removeEventListener('pointerdown', onAttackDown);
-      attackBtn.removeEventListener('pointerup', onAttackUp);
-      attackBtn.removeEventListener('pointercancel', onAttackUp);
-      dashBtn.removeEventListener('pointerdown', onDashDown);
-      dashBtn.removeEventListener('pointerup', onDashUp);
-      dashBtn.removeEventListener('pointercancel', onDashUp);
+      attackCtrl.button.removeEventListener('pointerdown', onAttackDown);
+      attackCtrl.button.removeEventListener('pointerup', onAttackUp);
+      attackCtrl.button.removeEventListener('pointercancel', onAttackUp);
+      dashCtrl.button.removeEventListener('pointerdown', onDashDown);
+      dashCtrl.button.removeEventListener('pointerup', onDashUp);
+      dashCtrl.button.removeEventListener('pointercancel', onDashUp);
+      abilityCtrl.button.removeEventListener('pointerdown', onAbilityDown);
+      abilityCtrl.button.removeEventListener('pointerup', onAbilityUp);
+      abilityCtrl.button.removeEventListener('pointercancel', onAbilityUp);
     },
   };
 }

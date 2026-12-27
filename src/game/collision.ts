@@ -26,11 +26,12 @@ export function circlesOverlap(
   return distanceSq(ax, ay, bx, by) <= rSum * rSum;
 }
 
-export function clampToArena(x: number, y: number, radius: number): Vec2 {
-  const minX = GAME_CONFIG.arenaMargin + radius;
-  const maxX = GAME_CONFIG.arenaWidth - GAME_CONFIG.arenaMargin - radius;
-  const minY = GAME_CONFIG.arenaMargin + radius;
-  const maxY = GAME_CONFIG.arenaHeight - GAME_CONFIG.arenaMargin - radius;
+export function clampToArena(x: number, y: number, radius: number, extraInset = 0): Vec2 {
+  const inset = GAME_CONFIG.arenaMargin + Math.max(0, extraInset) + radius;
+  const minX = inset;
+  const maxX = GAME_CONFIG.arenaWidth - inset;
+  const minY = inset;
+  const maxY = GAME_CONFIG.arenaHeight - inset;
   return {
     x: clamp(x, minX, maxX),
     y: clamp(y, minY, maxY),
@@ -52,11 +53,46 @@ export function ringHitsCircle(
   targetY: number,
   targetRadius: number
 ): boolean {
-  // Solid expanding disk feel up to current wave radius (generous and fair in fast combat)
   return circlesOverlap(waveX, waveY, waveRadius, targetX, targetY, targetRadius);
 }
 
-/** Deterministic PRNG (Mulberry32) so shard layouts are varied per run and reproducible in tests. */
+/**
+ * Shortest distance from point (px, py) to segment (ax, ay)-(bx, by).
+ * Used for exact piercing Laser Beam collision detection.
+ */
+export function pointToSegmentDistance(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lenSq = abx * abx + aby * aby;
+  if (lenSq <= 1e-6) return Math.hypot(px - ax, py - ay);
+  const t = clamp(((px - ax) * abx + (py - ay) * aby) / lenSq, 0, 1);
+  return Math.hypot(px - (ax + t * abx), py - (ay + t * aby));
+}
+
+export function beamHitsCircle(
+  beamX: number,
+  beamY: number,
+  angle: number,
+  range: number,
+  width: number,
+  targetX: number,
+  targetY: number,
+  targetRadius: number
+): boolean {
+  const endX = beamX + Math.cos(angle) * range;
+  const endY = beamY + Math.sin(angle) * range;
+  const dist = pointToSegmentDistance(targetX, targetY, beamX, beamY, endX, endY);
+  return dist <= width * 0.5 + targetRadius;
+}
+
+/** Deterministic PRNG (Mulberry32) so layouts are varied per run and reproducible in tests. */
 export function createSeededRng(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -67,30 +103,38 @@ export function createSeededRng(seed: number): () => number {
   };
 }
 
+export interface ShardPlacementOptions {
+  extraInset?: number;
+  avoidCenterRadius?: number;
+}
+
 export function generateReachableShardPositions(
   count: number,
   timeline: number,
   spawn: Vec2,
-  seed: number
+  seed: number,
+  options: ShardPlacementOptions = {}
 ): Vec2[] {
   const rng = createSeededRng((seed ^ (timeline * 2654435761)) >>> 0);
-  const pad = GAME_CONFIG.arenaMargin + 86;
+  const extraInset = Math.max(0, options.extraInset ?? 0);
+  const avoidCenterRadius = Math.max(0, options.avoidCenterRadius ?? 0);
+  const pad = GAME_CONFIG.arenaMargin + extraInset + 64;
   const maxX = GAME_CONFIG.arenaWidth - pad;
   const maxY = GAME_CONFIG.arenaHeight - pad;
-  const minDistFromSpawn = 165;
-  const minDistBetweenShards = 200;
+  const minDistFromSpawn = Math.max(145, avoidCenterRadius);
+  const minDistBetweenShards = Math.max(145, Math.min(200, (maxX - pad) * 0.36));
 
   const positions: Vec2[] = [];
   const baseAngle = rng() * Math.PI * 2;
-  const ringRadius = 250;
+  const safeHalf = Math.max(120, (maxX - pad) * 0.44);
+  const ringRadius = clamp(Math.max(minDistFromSpawn + 12, safeHalf * 0.78), minDistFromSpawn, safeHalf);
 
-  // Attempt balanced random positions first
   for (let i = 0; i < count; i++) {
     let placed = false;
-    for (let attempt = 0; attempt < 60; attempt++) {
+    for (let attempt = 0; attempt < 80; attempt++) {
       const candidate: Vec2 = {
-        x: pad + rng() * (maxX - pad),
-        y: pad + rng() * (maxY - pad),
+        x: pad + rng() * Math.max(10, maxX - pad),
+        y: pad + rng() * Math.max(10, maxY - pad),
       };
       if (distance(candidate.x, candidate.y, spawn.x, spawn.y) < minDistFromSpawn) continue;
       if (positions.some((p) => distance(candidate.x, candidate.y, p.x, p.y) < minDistBetweenShards)) {
@@ -101,12 +145,12 @@ export function generateReachableShardPositions(
       break;
     }
 
-    // Guaranteed well-spaced fallback along a rotated ring
     if (!placed) {
       const angle = baseAngle + (i * Math.PI * 2) / count;
-      const fx = clamp(spawn.x + Math.cos(angle) * ringRadius, pad, maxX);
-      const fy = clamp(spawn.y + Math.sin(angle) * ringRadius, pad, maxY);
-      positions.push({ x: fx, y: fy });
+      positions.push({
+        x: clamp(spawn.x + Math.cos(angle) * ringRadius, pad, maxX),
+        y: clamp(spawn.y + Math.sin(angle) * ringRadius, pad, maxY),
+      });
     }
   }
 

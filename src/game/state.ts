@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   screenShake: true,
   reducedMotion: false,
   leftHandedControls: false,
+  vibrationEnabled: true,
 };
 
 function safeStorage(): Storage | null {
@@ -49,6 +50,10 @@ export function loadSettings(): GameSettings {
         typeof parsed.leftHandedControls === 'boolean'
           ? parsed.leftHandedControls
           : DEFAULT_SETTINGS.leftHandedControls,
+      vibrationEnabled:
+        typeof parsed.vibrationEnabled === 'boolean'
+          ? parsed.vibrationEnabled
+          : DEFAULT_SETTINGS.vibrationEnabled,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

@@ -40,6 +40,7 @@ screens = createScreens({
   onResume: () => engine.resume(),
   onRestart: () => engine.startGame(),
   onMenu: () => engine.returnToMenu(),
+  onChooseAbility: (abilityId) => engine.chooseAbility(abilityId),
   getSettings: () => engine.getSettings(),
   onSettingsChange: (next) => {
     engine.updateSettings(next);
@@ -75,9 +76,7 @@ document.addEventListener('visibilitychange', () => {
 // Register offline service worker (PWA)
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
-      // Service worker registration is optional in unsupported contexts
-    });
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
 }
 

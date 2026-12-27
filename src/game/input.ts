@@ -11,18 +11,26 @@ export class InputController {
   private touchMoveY = 0;
   private attackQueued = false;
   private dashQueued = false;
+  private abilityQueued = false;
   private attackHeldTouch = false;
   private dashHeldTouch = false;
+  private abilityHeldTouch = false;
 
-  // Independent pointer IDs enable simultaneous joystick + attack + dash multitouch
+  // Independent pointer IDs enable simultaneous joystick + pulse + dash + ability multitouch
   private joystickPointerId: number | null = null;
   private attackPointerIds = new Set<number>();
   private dashPointerIds = new Set<number>();
+  private abilityPointerIds = new Set<number>();
 
   private onPauseToggle?: () => void;
+  private onCardShortcut?: (index: number) => void;
 
   public setPauseCallback(cb: () => void): void {
     this.onPauseToggle = cb;
+  }
+
+  public setCardShortcutCallback(cb: (index: number) => void): void {
+    this.onCardShortcut = cb;
   }
 
   public readonly handleKeyDown = (e: KeyboardEvent): void => {
@@ -44,12 +52,19 @@ export class InputController {
       return;
     }
 
+    if (code === 'Digit1') this.onCardShortcut?.(0);
+    if (code === 'Digit2') this.onCardShortcut?.(1);
+    if (code === 'Digit3') this.onCardShortcut?.(2);
+
     this.keys.add(code);
     if (code === 'Space' || code === 'KeyJ' || code === 'KeyF') {
       this.attackQueued = true;
     }
     if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyK') {
       this.dashQueued = true;
+    }
+    if (code === 'KeyE' || code === 'KeyQ' || code === 'KeyL') {
+      this.abilityQueued = true;
     }
   };
 
@@ -99,12 +114,15 @@ export class InputController {
     this.dashHeldTouch = this.dashPointerIds.size > 0;
   }
 
-  public triggerAttack(): void {
-    this.attackQueued = true;
+  public pressAbilityPointer(pointerId: number): void {
+    this.abilityPointerIds.add(pointerId);
+    this.abilityHeldTouch = true;
+    this.abilityQueued = true;
   }
 
-  public triggerDash(): void {
-    this.dashQueued = true;
+  public releaseAbilityPointer(pointerId: number): void {
+    this.abilityPointerIds.delete(pointerId);
+    this.abilityHeldTouch = this.abilityPointerIds.size > 0;
   }
 
   public isAttackActive(): boolean {
@@ -115,6 +133,10 @@ export class InputController {
     return this.dashHeldTouch || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
   }
 
+  public isAbilityActive(): boolean {
+    return this.abilityHeldTouch || this.keys.has('KeyE') || this.keys.has('KeyQ');
+  }
+
   public consumeInput(): PlayerInput {
     let kx = 0;
     let ky = 0;
@@ -123,7 +145,6 @@ export class InputController {
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) ky -= 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) ky += 1;
 
-    // Combine touch joystick and keyboard cleanly (touch takes priority when moved)
     let moveX = kx;
     let moveY = ky;
     if (Math.hypot(this.touchMoveX, this.touchMoveY) > 0.05) {
@@ -134,14 +155,17 @@ export class InputController {
     const norm = normalizeVector(moveX, moveY);
     const attackPressed = this.attackQueued;
     const dashPressed = this.dashQueued;
+    const abilityPressed = this.abilityQueued;
     this.attackQueued = false;
     this.dashQueued = false;
+    this.abilityQueued = false;
 
     return {
       moveX: norm.x,
       moveY: norm.y,
       attackPressed,
       dashPressed,
+      abilityPressed,
     };
   }
 
@@ -151,11 +175,14 @@ export class InputController {
     this.touchMoveY = 0;
     this.attackQueued = false;
     this.dashQueued = false;
+    this.abilityQueued = false;
     this.attackHeldTouch = false;
     this.dashHeldTouch = false;
+    this.abilityHeldTouch = false;
     this.joystickPointerId = null;
     this.attackPointerIds.clear();
     this.dashPointerIds.clear();
+    this.abilityPointerIds.clear();
   }
 
   public attachWindowListeners(): () => void {
