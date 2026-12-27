@@ -73,8 +73,11 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-// Register offline service worker (PWA)
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+// Register offline service worker (web PWA only; native Capacitor bundles assets locally)
+const isNativeCapacitor = Boolean(
+  (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+);
+if ('serviceWorker' in navigator && import.meta.env.PROD && !isNativeCapacitor) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
