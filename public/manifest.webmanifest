@@ -1,0 +1,20 @@
+{
+  "name": "PARADOX — Fight Your Past",
+  "short_name": "PARADOX",
+  "description": "Mobile-first neon arcade survival game where you fight your own recorded past selves across six timelines.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#05070a",
+  "theme_color": "#05070a",
+  "categories": ["games", "arcade"],
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

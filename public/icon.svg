@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="108" fill="#05070a"/>
+  <rect x="28" y="28" width="456" height="456" rx="84" fill="none" stroke="#18222e" stroke-width="4"/>
+  <!-- Outer echo ring -->
+  <circle cx="256" cy="256" r="168" fill="none" stroke="#ff2e55" stroke-width="6" stroke-dasharray="28 18" opacity="0.75"/>
+  <!-- Emerald player core offset -->
+  <polygon points="218,162 292,256 218,350 184,256" fill="#00f5a0" opacity="0.92"/>
+  <!-- Crimson clone echo offset -->
+  <polygon points="294,162 328,256 294,350 220,256" fill="none" stroke="#ff2e55" stroke-width="10" stroke-linejoin="round" opacity="0.9"/>
+  <!-- Amber shard accent -->
+  <polygon points="256,82 280,118 256,154 232,118" fill="#fbbf24"/>
+  <circle cx="256" cy="256" r="14" fill="#05070a"/>
+  <circle cx="256" cy="256" r="6" fill="#00f5a0"/>
+</svg>
