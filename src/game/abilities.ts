@@ -173,7 +173,8 @@ export function pickRandomAbilityCards(
   hasActiveAbility: boolean,
   allowedPool?: readonly AbilityId[]
 ): AbilityCardOption[] {
-  const pool = allowedPool && allowedPool.length > 0 ? [...allowedPool] : [...ALL_ABILITY_IDS];
+  if (allowedPool !== undefined && allowedPool.length === 0) return [];
+  const pool = allowedPool !== undefined ? [...allowedPool] : [...ALL_ABILITY_IDS];
   const picked: AbilityDefinition[] = [];
 
   while (picked.length < count && pool.length > 0) {

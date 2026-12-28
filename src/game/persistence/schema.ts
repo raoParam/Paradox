@@ -96,10 +96,31 @@ function sanitizeScores(raw: unknown): HighScoreEntry[] {
 function sanitizeRecording(raw: unknown): CompactLobbyRecording | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Partial<CompactLobbyRecording>;
-  if (!Array.isArray(r.frames) || r.frames.length < 30 || typeof r.stride !== 'number') {
+  if (
+    typeof r.stride !== 'number' ||
+    r.stride < 1 ||
+    r.stride > 6 ||
+    !Array.isArray(r.frames) ||
+    r.frames.length < 60
+  ) {
     return null;
   }
-  return r as CompactLobbyRecording;
+  const validFrames = r.frames.filter(
+    (f) =>
+      f &&
+      typeof f.x === 'number' &&
+      Number.isFinite(f.x) &&
+      typeof f.y === 'number' &&
+      Number.isFinite(f.y) &&
+      typeof f.angle === 'number' &&
+      Number.isFinite(f.angle)
+  );
+  if (validFrames.length < 60) return null;
+  return {
+    stride: r.stride,
+    frames: validFrames,
+    savedAtIso: typeof r.savedAtIso === 'string' ? r.savedAtIso : '',
+  };
 }
 
 /**
@@ -224,4 +245,16 @@ export function writeUnifiedSave(data: SaveDataV2, storage?: StorageLike | null)
   } catch {
     // ignore storage quota errors
   }
+}
+
+export function updateUnifiedSave(
+  updater: (current: SaveDataV2) => SaveDataV2,
+  storage?: StorageLike | null
+): SaveDataV2 {
+  const current = loadUnifiedSave(storage);
+  const next = updater(current);
+  next.schemaVersion = SAVE_SCHEMA_VERSION;
+  next.updatedAtIso = new Date().toISOString();
+  writeUnifiedSave(next, storage);
+  return next;
 }

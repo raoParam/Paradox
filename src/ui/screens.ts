@@ -136,7 +136,8 @@ export function createScreens(actions: ScreensActions): ScreensView {
   const anomalyEl = hud.querySelector<HTMLElement>('[data-anomaly]')!;
   const comboEl = hud.querySelector<HTMLElement>('[data-combo]')!;
   const passivesEl = hud.querySelector<HTMLElement>('[data-passives]')!;
-  const pipEls = Array.from(hud.querySelectorAll<HTMLElement>('[data-pip]'));
+  const shardsContainer = hud.querySelector<HTMLElement>('.hud-shards')!;
+  let pipEls = Array.from(shardsContainer.querySelectorAll<HTMLElement>('[data-pip]'));
   const hudFullscreenBtn = hud.querySelector<HTMLButtonElement>('[data-hud-fullscreen]');
   hud.querySelector<HTMLButtonElement>('[data-pause]')!.addEventListener('click', actions.onPause);
   hud.querySelector<HTMLButtonElement>('[data-hud-settings]')!.addEventListener('click', actions.onOpenInGameSettings);
@@ -720,18 +721,27 @@ export function createScreens(actions: ScreensActions): ScreensView {
     },
     updateHud(snap: HudSnapshot) {
       lastSnapshot = snap;
-      const hpPct = Math.max(0, Math.min(100, (snap.hp / snap.maxHp) * 100));
-      const lowHp = snap.hp <= 30;
+      const hpPct = Math.max(0, Math.min(100, (snap.hp / Math.max(1, snap.maxHp)) * 100));
+      const lowHp = hpPct <= 30;
       hpFill.style.width = `${hpPct}%`;
       hpFill.classList.toggle('low', lowHp);
       hpMeta.classList.toggle('low', lowHp);
       hpText.textContent = `${snap.hp}`;
 
-      timelineEl.textContent = `T0${snap.timeline}/0${snap.totalTimelines}`;
+      const curT = String(snap.timeline).padStart(2, '0');
+      const totT = String(snap.totalTimelines).padStart(2, '0');
+      timelineEl.textContent = `T${curT}/${totT}`;
       timerEl.textContent = formatTime(snap.timeRemainingSec);
       timerEl.classList.toggle('urgent', snap.timeRemainingSec <= 4 && snap.screen === 'playing');
       scoreEl.textContent = `${snap.score}`;
 
+      if (pipEls.length !== snap.shardsRequired) {
+        shardsContainer.innerHTML = Array.from(
+          { length: Math.max(0, snap.shardsRequired) },
+          (_, i) => `<span class="shard-pip" data-pip="${i}"></span>`
+        ).join('');
+        pipEls = Array.from(shardsContainer.querySelectorAll<HTMLElement>('[data-pip]'));
+      }
       for (let i = 0; i < pipEls.length; i++) {
         pipEls[i].classList.toggle('filled', i < snap.shardsCollected);
       }

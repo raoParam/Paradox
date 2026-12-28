@@ -1,6 +1,6 @@
 import type { AnomalyDefinition } from './anomalies.ts';
+import { BASELINE_LEVEL_CONFIG, type LevelConfig } from './content/levels.ts';
 import {
-  GAME_CONFIG,
   type CloneEntity,
   type EnergyShard,
   type EnergyWave,
@@ -41,6 +41,7 @@ export interface RenderState {
   flashAlpha: number;
   flashColor: string;
   isMenuBackdrop: boolean;
+  level?: LevelConfig;
   settings: GameSettings;
 }
 
@@ -64,6 +65,7 @@ export class ArenaRenderer {
   private width = 1;
   private height = 1;
   private dpr = 1;
+  private level: LevelConfig = BASELINE_LEVEL_CONFIG;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -86,6 +88,10 @@ export class ArenaRenderer {
     this.canvas.style.height = `${cssH}px`;
   }
 
+  public setLevel(level: LevelConfig): void {
+    this.level = level;
+  }
+
   public computeArenaFrame(isMenuBackdrop = false): { originX: number; originY: number; drawSize: number; scale: number } {
     const isPortrait = this.height > this.width * 1.08;
     const topReserve = isMenuBackdrop ? 12 : isPortrait ? (this.height < 620 ? 74 : 84) : this.height < 480 ? 58 : 68;
@@ -98,10 +104,12 @@ export class ArenaRenderer {
 
     const availW = Math.max(180, this.width - sideReserve * 2);
     const availH = Math.max(180, this.height - topReserve - bottomReserve);
-    const scale = Math.min(availW / GAME_CONFIG.arenaWidth, availH / GAME_CONFIG.arenaHeight);
-    const drawSize = GAME_CONFIG.arenaWidth * scale;
-    const originX = (this.width - drawSize) / 2;
-    const originY = topReserve + (availH - drawSize) / 2;
+    const scale = Math.min(availW / this.level.arena.width, availH / this.level.arena.height);
+    const drawW = this.level.arena.width * scale;
+    const drawH = this.level.arena.height * scale;
+    const drawSize = Math.max(drawW, drawH);
+    const originX = (this.width - drawW) / 2;
+    const originY = topReserve + (availH - drawH) / 2;
     return { originX, originY, drawSize, scale };
   }
 
@@ -112,7 +120,10 @@ export class ArenaRenderer {
     ctx.fillStyle = COLORS.bg;
     ctx.fillRect(0, 0, this.width, this.height);
 
-    // Responsive square arena framing: maximize playable area without overlapping opposite-side controls
+    if (state.level && state.level !== this.level) {
+      this.level = state.level;
+    }
+    // Responsive arena framing driven by LevelConfig dimensions
     const { originX, originY, scale } = this.computeArenaFrame(state.isMenuBackdrop);
 
     ctx.save();
@@ -143,12 +154,12 @@ export class ArenaRenderer {
 
     // Subtle icy blue Time Freeze overlay
     if (state.timeFrozen && !state.isMenuBackdrop) {
-      const m = GAME_CONFIG.arenaMargin;
+      const m = this.level.arena.margin;
       ctx.fillStyle = 'rgba(103, 232, 249, 0.08)';
-      ctx.fillRect(m, m, GAME_CONFIG.arenaWidth - m * 2, GAME_CONFIG.arenaHeight - m * 2);
+      ctx.fillRect(m, m, this.level.arena.width - m * 2, this.level.arena.height - m * 2);
       ctx.strokeStyle = 'rgba(103, 232, 249, 0.65)';
       ctx.lineWidth = 3;
-      ctx.strokeRect(m, m, GAME_CONFIG.arenaWidth - m * 2, GAME_CONFIG.arenaHeight - m * 2);
+      ctx.strokeRect(m, m, this.level.arena.width - m * 2, this.level.arena.height - m * 2);
     }
 
     this.drawFloatingTexts(ctx, state.floatingTexts);
@@ -193,15 +204,15 @@ export class ArenaRenderer {
   }
 
   private drawArena(ctx: CanvasRenderingContext2D, state: RenderState): void {
-    const m = GAME_CONFIG.arenaMargin;
-    const w = GAME_CONFIG.arenaWidth - m * 2;
-    const h = GAME_CONFIG.arenaHeight - m * 2;
+    const m = this.level.arena.margin;
+    const w = this.level.arena.width - m * 2;
+    const h = this.level.arena.height - m * 2;
 
     ctx.fillStyle =
       state.activeAnomaly?.id === 'frozen_ground' ? '#071019' : COLORS.arenaFloor;
     ctx.fillRect(m, m, w, h);
 
-    const center = GAME_CONFIG.arenaWidth / 2;
+    const center = this.level.arena.width / 2;
     const vig = ctx.createRadialGradient(center, center, 40, center, center, w * 0.62);
     vig.addColorStop(
       0,
@@ -246,7 +257,7 @@ export class ArenaRenderer {
     // Center timeline clock ring
     const progress = Math.max(
       0,
-      Math.min(1, state.timeRemainingSec / GAME_CONFIG.timelineDurationSec)
+      Math.min(1, state.timeRemainingSec / this.level.timeline.durationSec)
     );
     ctx.save();
     ctx.translate(center, center);
@@ -301,7 +312,7 @@ export class ArenaRenderer {
   private drawAnomalyUnderlay(ctx: CanvasRenderingContext2D, state: RenderState): void {
     const anomaly = state.activeAnomaly;
     if (!anomaly || state.isMenuBackdrop) return;
-    const center = GAME_CONFIG.arenaWidth / 2;
+    const center = this.level.arena.width / 2;
 
     if (anomaly.id === 'black_hole') {
       const pullR = anomaly.blackHolePullRadius ?? 290;
@@ -336,20 +347,20 @@ export class ArenaRenderer {
     }
 
     if (anomaly.id === 'shrinking_arena') {
-      const m = GAME_CONFIG.arenaMargin;
+      const m = this.level.arena.margin;
       const maxInset = anomaly.shrinkMaxInset ?? 108;
       const inset = state.arenaInset;
 
       // Danger zone shade outside current shrinking wall
       ctx.fillStyle = 'rgba(249, 115, 22, 0.14)';
-      ctx.fillRect(m, m, GAME_CONFIG.arenaWidth - m * 2, inset);
-      ctx.fillRect(m, GAME_CONFIG.arenaHeight - m - inset, GAME_CONFIG.arenaWidth - m * 2, inset);
-      ctx.fillRect(m, m + inset, inset, GAME_CONFIG.arenaHeight - (m + inset) * 2);
+      ctx.fillRect(m, m, this.level.arena.width - m * 2, inset);
+      ctx.fillRect(m, this.level.arena.height - m - inset, this.level.arena.width - m * 2, inset);
+      ctx.fillRect(m, m + inset, inset, this.level.arena.height - (m + inset) * 2);
       ctx.fillRect(
-        GAME_CONFIG.arenaWidth - m - inset,
+        this.level.arena.width - m - inset,
         m + inset,
         inset,
-        GAME_CONFIG.arenaHeight - (m + inset) * 2
+        this.level.arena.height - (m + inset) * 2
       );
 
       // Final safe zone dashed guide
@@ -359,8 +370,8 @@ export class ArenaRenderer {
       ctx.strokeRect(
         m + maxInset,
         m + maxInset,
-        GAME_CONFIG.arenaWidth - (m + maxInset) * 2,
-        GAME_CONFIG.arenaHeight - (m + maxInset) * 2
+        this.level.arena.width - (m + maxInset) * 2,
+        this.level.arena.height - (m + maxInset) * 2
       );
       ctx.setLineDash([]);
 
@@ -370,8 +381,8 @@ export class ArenaRenderer {
       ctx.strokeRect(
         m + inset,
         m + inset,
-        GAME_CONFIG.arenaWidth - (m + inset) * 2,
-        GAME_CONFIG.arenaHeight - (m + inset) * 2
+        this.level.arena.width - (m + inset) * 2,
+        this.level.arena.height - (m + inset) * 2
       );
     }
   }
@@ -793,14 +804,14 @@ export class ArenaRenderer {
   }
 
   private drawDarknessMask(ctx: CanvasRenderingContext2D, state: RenderState): void {
-    const m = GAME_CONFIG.arenaMargin;
+    const m = this.level.arena.margin;
     const radius = state.activeAnomaly?.darknessRadius ?? 235;
     const px = state.player.x;
     const py = state.player.y;
 
     ctx.save();
     ctx.beginPath();
-    ctx.rect(m, m, GAME_CONFIG.arenaWidth - m * 2, GAME_CONFIG.arenaHeight - m * 2);
+    ctx.rect(m, m, this.level.arena.width - m * 2, this.level.arena.height - m * 2);
     ctx.clip();
 
     const grad = ctx.createRadialGradient(px, py, radius * 0.42, px, py, radius * 1.2);
@@ -808,7 +819,7 @@ export class ArenaRenderer {
     grad.addColorStop(0.7, 'rgba(3, 5, 8, 0.72)');
     grad.addColorStop(1, 'rgba(3, 5, 8, 0.92)');
     ctx.fillStyle = grad;
-    ctx.fillRect(m, m, GAME_CONFIG.arenaWidth - m * 2, GAME_CONFIG.arenaHeight - m * 2);
+    ctx.fillRect(m, m, this.level.arena.width - m * 2, this.level.arena.height - m * 2);
 
     // Keep faint amber shard beacons glowing through darkness for fairness
     for (const shard of state.shards) {
@@ -850,7 +861,7 @@ export class ArenaRenderer {
     if (state.transitionTicksRemaining <= 0 || state.isMenuBackdrop) return;
     const progress = 1 - state.transitionTicksRemaining / state.transitionTotalTicks;
     const alpha = Math.sin(progress * Math.PI);
-    const center = GAME_CONFIG.arenaWidth / 2;
+    const center = this.level.arena.width / 2;
     const accent = state.activeAnomaly?.accent ?? (state.timeline === 1 ? COLORS.player : '#ff2e55');
 
     ctx.save();
@@ -862,7 +873,7 @@ export class ArenaRenderer {
       ctx.strokeStyle = accent;
       ctx.globalAlpha = alpha * 0.72;
       ctx.lineWidth = 3;
-      const r1 = 90 + progress * GAME_CONFIG.arenaWidth * 0.56;
+      const r1 = 90 + progress * this.level.arena.width * 0.56;
       for (let i = 0; i < 4; i++) {
         ctx.beginPath();
         ctx.arc(0, 0, r1, i * (Math.PI / 2) + 0.14, i * (Math.PI / 2) + 1.05);
@@ -885,7 +896,7 @@ export class ArenaRenderer {
       veilGrad.addColorStop(1, 'rgba(4, 6, 10, 0)');
       ctx.globalAlpha = Math.min(1, alpha * 1.4);
       ctx.fillStyle = veilGrad;
-      ctx.fillRect(0, center - 110, GAME_CONFIG.arenaWidth, 220);
+      ctx.fillRect(0, center - 110, this.level.arena.width, 220);
     }
 
     // Razor hairline rules instead of rectangular box
@@ -923,9 +934,9 @@ export class ArenaRenderer {
 
   private drawCountdownOverlay(ctx: CanvasRenderingContext2D, state: RenderState): void {
     if (state.countdownValue <= 0 || state.isMenuBackdrop) return;
-    const center = GAME_CONFIG.arenaWidth / 2;
+    const center = this.level.arena.width / 2;
     const beatFrac =
-      (state.timeSec * 60) % GAME_CONFIG.countdownTicksPerBeat / GAME_CONFIG.countdownTicksPerBeat;
+      (state.timeSec * 60) % this.level.timeline.countdownTicksPerBeat / this.level.timeline.countdownTicksPerBeat;
     ctx.save();
     ctx.translate(center, center);
 

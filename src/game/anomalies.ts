@@ -87,6 +87,18 @@ export function getAnomalyDefinition(id: AnomalyId): AnomalyDefinition {
   return anomalyRegistry.get(id);
 }
 
+export function pickAnomalyForLevel(
+  rng: () => number,
+  previousId: AnomalyId | null,
+  allowedPool: readonly AnomalyId[]
+): AnomalyDefinition | null {
+  if (allowedPool.length === 0) return null;
+  const filtered = allowedPool.filter((id) => id !== previousId);
+  const candidates = filtered.length > 0 ? filtered : allowedPool;
+  const idx = Math.floor(rng() * candidates.length);
+  return anomalyRegistry.get(candidates[Math.min(idx, candidates.length - 1)]);
+}
+
 export function pickRandomAnomaly(
   rng: () => number,
   previousId: AnomalyId | null,

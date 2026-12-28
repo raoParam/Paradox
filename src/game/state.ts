@@ -1,4 +1,5 @@
 import type { GameSettings, GameStats, HighScoreEntry, RecordedFrame, TimelineRecording } from './types.ts';
+import { loadUnifiedSave, updateUnifiedSave } from './persistence/schema.ts';
 
 const SCORES_KEY = 'paradox.highscores.v1';
 const SETTINGS_KEY = 'paradox.settings.v1';
@@ -29,50 +30,16 @@ function safeStorage(): Storage | null {
 export function loadSettings(): GameSettings {
   const storage = safeStorage();
   if (!storage) return { ...DEFAULT_SETTINGS };
-  try {
-    const raw = storage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<GameSettings>;
-    return {
-      soundEnabled:
-        typeof parsed.soundEnabled === 'boolean'
-          ? parsed.soundEnabled
-          : DEFAULT_SETTINGS.soundEnabled,
-      volume:
-        typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
-          ? Math.max(0, Math.min(1, parsed.volume))
-          : DEFAULT_SETTINGS.volume,
-      screenShake:
-        typeof parsed.screenShake === 'boolean'
-          ? parsed.screenShake
-          : DEFAULT_SETTINGS.screenShake,
-      reducedMotion:
-        typeof parsed.reducedMotion === 'boolean'
-          ? parsed.reducedMotion
-          : DEFAULT_SETTINGS.reducedMotion,
-      leftHandedControls:
-        typeof parsed.leftHandedControls === 'boolean'
-          ? parsed.leftHandedControls
-          : DEFAULT_SETTINGS.leftHandedControls,
-      vibrationEnabled:
-        typeof parsed.vibrationEnabled === 'boolean'
-          ? parsed.vibrationEnabled
-          : DEFAULT_SETTINGS.vibrationEnabled,
-      lowEffects:
-        typeof parsed.lowEffects === 'boolean'
-          ? parsed.lowEffects
-          : DEFAULT_SETTINGS.lowEffects,
-    };
-  } catch {
-    return { ...DEFAULT_SETTINGS };
-  }
+  return { ...loadUnifiedSave(storage).settings };
 }
 
 export function saveSettings(settings: GameSettings): void {
   const storage = safeStorage();
   if (!storage) return;
   try {
+    // Dual-write legacy v1 key so OTA rollbacks remain compatible.
     storage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    updateUnifiedSave((cur) => ({ ...cur, settings: { ...settings } }), storage);
   } catch {
     // ignore storage quota / privacy errors
   }
@@ -81,23 +48,7 @@ export function saveSettings(settings: GameSettings): void {
 export function loadHighScores(): HighScoreEntry[] {
   const storage = safeStorage();
   if (!storage) return [];
-  try {
-    const raw = storage.getItem(SCORES_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (e): e is HighScoreEntry =>
-          e &&
-          typeof e.score === 'number' &&
-          typeof e.timelinesSurvived === 'number' &&
-          typeof e.totalTimeSec === 'number'
-      )
-      .slice(0, MAX_HIGH_SCORES);
-  } catch {
-    return [];
-  }
+  return loadUnifiedSave(storage).highScores.slice(0, MAX_HIGH_SCORES);
 }
 
 export function recordHighScore(stats: GameStats, victory: boolean): {
@@ -129,6 +80,7 @@ export function recordHighScore(stats: GameStats, victory: boolean): {
   if (storage) {
     try {
       storage.setItem(SCORES_KEY, JSON.stringify(merged));
+      updateUnifiedSave((cur) => ({ ...cur, highScores: merged }), storage);
     } catch {
       // ignore storage errors
     }
@@ -145,6 +97,7 @@ export function clearHighScores(): void {
   if (!storage) return;
   try {
     storage.removeItem(SCORES_KEY);
+    updateUnifiedSave((cur) => ({ ...cur, highScores: [] }), storage);
   } catch {
     // ignore storage errors
   }
@@ -193,6 +146,7 @@ export function saveLastLobbyRecording(recording: TimelineRecording): void {
       savedAtIso: new Date().toISOString(),
     };
     storage.setItem(LOBBY_RECORDING_KEY, JSON.stringify(payload));
+    updateUnifiedSave((cur) => ({ ...cur, lastRecording: payload }), storage);
   } catch {
     // ignore storage quota errors
   }
@@ -201,38 +155,5 @@ export function saveLastLobbyRecording(recording: TimelineRecording): void {
 export function loadLastLobbyRecording(): CompactLobbyRecording | null {
   const storage = safeStorage();
   if (!storage) return null;
-  try {
-    const raw = storage.getItem(LOBBY_RECORDING_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CompactLobbyRecording>;
-    if (
-      !parsed ||
-      typeof parsed.stride !== 'number' ||
-      parsed.stride < 1 ||
-      parsed.stride > 6 ||
-      !Array.isArray(parsed.frames) ||
-      parsed.frames.length < 60
-    ) {
-      return null;
-    }
-    // Validate frame coordinates to guard against corrupted storage
-    const validFrames = parsed.frames.filter(
-      (f): f is RecordedFrame =>
-        f &&
-        typeof f.x === 'number' &&
-        Number.isFinite(f.x) &&
-        typeof f.y === 'number' &&
-        Number.isFinite(f.y) &&
-        typeof f.angle === 'number' &&
-        Number.isFinite(f.angle)
-    );
-    if (validFrames.length < 60) return null;
-    return {
-      stride: parsed.stride,
-      frames: validFrames,
-      savedAtIso: typeof parsed.savedAtIso === 'string' ? parsed.savedAtIso : '',
-    };
-  } catch {
-    return null;
-  }
+  return loadUnifiedSave(storage).lastRecording;
 }

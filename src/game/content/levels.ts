@@ -96,6 +96,21 @@ export function validateLevelConfig(cfg: LevelConfig): LevelValidationResult {
       errors.push(`${label} must be ${allowZero ? '>= 0' : '> 0'} (got ${v})`);
     }
   };
+  const checkInt = (label: string, v: number, allowZero = false) => {
+    checkPos(label, v, allowZero);
+    if (Number.isFinite(v) && !Number.isInteger(v)) {
+      errors.push(`${label} must be an integer (got ${v})`);
+    }
+  };
+  const checkUniqueIds = (label: string, ids: readonly string[]) => {
+    const seen = new Set<string>();
+    for (const id of ids) {
+      if (seen.has(id)) {
+        errors.push(`${label} contains duplicate id "${id}"`);
+      }
+      seen.add(id);
+    }
+  };
 
   if (!cfg.id || !/^[a-z0-9-]+$/.test(cfg.id)) {
     errors.push(`id must match /^[a-z0-9-]+$/ (got "${cfg.id}")`);
@@ -103,27 +118,35 @@ export function validateLevelConfig(cfg: LevelConfig): LevelValidationResult {
   if (!cfg.chapterId) errors.push('chapterId is required');
   if (!cfg.name.trim()) errors.push('name is required');
 
-  checkPos('player.maxHp', cfg.player.maxHp);
+  checkInt('player.maxHp', cfg.player.maxHp);
   checkPos('player.radius', cfg.player.radius);
   checkPos('player.speed', cfg.player.speed);
   checkPos('player.dashSpeed', cfg.player.dashSpeed);
-  checkPos('player.dashDurationTicks', cfg.player.dashDurationTicks);
-  checkPos('player.dashCooldownTicks', cfg.player.dashCooldownTicks, true);
+  if (cfg.player.dashSpeed < cfg.player.speed) {
+    errors.push('player.dashSpeed must be >= player.speed');
+  }
+  checkInt('player.dashDurationTicks', cfg.player.dashDurationTicks);
+  checkInt('player.dashCooldownTicks', cfg.player.dashCooldownTicks, true);
   checkPos('player.attackRadius', cfg.player.attackRadius);
-  checkPos('player.attackDurationTicks', cfg.player.attackDurationTicks);
-  checkPos('player.attackCooldownTicks', cfg.player.attackCooldownTicks, true);
-  checkPos('player.hitInvulnTicks', cfg.player.hitInvulnTicks, true);
-  checkPos('player.spawnShieldTicks', cfg.player.spawnShieldTicks, true);
+  checkInt('player.attackDurationTicks', cfg.player.attackDurationTicks);
+  checkInt('player.attackCooldownTicks', cfg.player.attackCooldownTicks, true);
+  checkInt('player.hitInvulnTicks', cfg.player.hitInvulnTicks, true);
+  checkInt('player.spawnShieldTicks', cfg.player.spawnShieldTicks, true);
 
-  checkPos('timeline.totalTimelines', cfg.timeline.totalTimelines);
+  checkInt('timeline.totalTimelines', cfg.timeline.totalTimelines);
   checkPos('timeline.durationSec', cfg.timeline.durationSec);
-  checkPos('timeline.ticksPerSecond', cfg.timeline.ticksPerSecond);
-  checkPos('timeline.shardsPerTimeline', cfg.timeline.shardsPerTimeline);
+  checkInt('timeline.ticksPerSecond', cfg.timeline.ticksPerSecond);
+  checkInt('timeline.shardsPerTimeline', cfg.timeline.shardsPerTimeline);
   checkPos('timeline.shardRadius', cfg.timeline.shardRadius);
-  checkPos('timeline.comboWindowTicks', cfg.timeline.comboWindowTicks, true);
-  checkPos('timeline.transitionDurationTicks', cfg.timeline.transitionDurationTicks, true);
-  checkPos('timeline.countdownTicksPerBeat', cfg.timeline.countdownTicksPerBeat, true);
-  checkPos('timeline.anomaliesStartAtTimeline', cfg.timeline.anomaliesStartAtTimeline);
+  checkPos('timeline.shardPickupBonus', cfg.timeline.shardPickupBonus, true);
+  checkInt('timeline.comboWindowTicks', cfg.timeline.comboWindowTicks, true);
+  checkInt('timeline.transitionDurationTicks', cfg.timeline.transitionDurationTicks, true);
+  checkInt('timeline.countdownTicksPerBeat', cfg.timeline.countdownTicksPerBeat, true);
+  checkInt('timeline.anomaliesStartAtTimeline', cfg.timeline.anomaliesStartAtTimeline);
+  const ticksPerTimeline = Math.round(cfg.timeline.durationSec * cfg.timeline.ticksPerSecond);
+  if (ticksPerTimeline < cfg.timeline.ticksPerSecond) {
+    errors.push('timeline duration must be at least 1 second');
+  }
 
   checkPos('arena.width', cfg.arena.width);
   checkPos('arena.height', cfg.arena.height);
@@ -133,30 +156,39 @@ export function validateLevelConfig(cfg: LevelConfig): LevelValidationResult {
   if (usableW < cfg.player.radius * 8 || usableH < cfg.player.radius * 8) {
     errors.push('arena usable area is too small for player radius');
   }
+  const minDim = Math.min(usableW, usableH);
+  if (minDim < cfg.timeline.shardRadius * 8) {
+    errors.push('arena usable area is too small for feasible shard placement');
+  }
+  if (cfg.timeline.shardsPerTimeline > 20) {
+    errors.push('timeline.shardsPerTimeline exceeds feasible cap (20)');
+  }
   if (cfg.arena.theme.clonePalette.length === 0) {
     errors.push('arena.theme.clonePalette must contain at least 1 color');
   }
 
   checkPos('echo.radius', cfg.echo.radius);
-  checkPos('echo.contactDamage', cfg.echo.contactDamage, true);
-  checkPos('echo.attackDamage', cfg.echo.attackDamage, true);
-  checkPos('echo.stunTicks', cfg.echo.stunTicks, true);
-  checkPos('echo.trailLength', cfg.echo.trailLength, true);
+  checkInt('echo.contactDamage', cfg.echo.contactDamage, true);
+  checkInt('echo.attackDamage', cfg.echo.attackDamage, true);
+  checkInt('echo.stunTicks', cfg.echo.stunTicks, true);
+  checkInt('echo.trailLength', cfg.echo.trailLength, true);
   checkPos('echo.nearMissPadding', cfg.echo.nearMissPadding, true);
-  checkPos('echo.nearMissCooldownTicks', cfg.echo.nearMissCooldownTicks, true);
+  checkInt('echo.nearMissCooldownTicks', cfg.echo.nearMissCooldownTicks, true);
 
-  checkPos('scoring.perShard', cfg.scoring.perShard, true);
-  checkPos('scoring.perComboBonus', cfg.scoring.perComboBonus, true);
-  checkPos('scoring.perNearMiss', cfg.scoring.perNearMiss, true);
-  checkPos('scoring.perCloneStun', cfg.scoring.perCloneStun, true);
-  checkPos('scoring.perTimelineClear', cfg.scoring.perTimelineClear, true);
-  checkPos('scoring.perVictoryHpBonus', cfg.scoring.perVictoryHpBonus, true);
+  checkInt('scoring.perShard', cfg.scoring.perShard, true);
+  checkInt('scoring.perComboBonus', cfg.scoring.perComboBonus, true);
+  checkInt('scoring.perNearMiss', cfg.scoring.perNearMiss, true);
+  checkInt('scoring.perCloneStun', cfg.scoring.perCloneStun, true);
+  checkInt('scoring.perTimelineClear', cfg.scoring.perTimelineClear, true);
+  checkInt('scoring.perVictoryHpBonus', cfg.scoring.perVictoryHpBonus, true);
 
+  checkUniqueIds('pools.abilities', cfg.pools.abilities);
   for (const id of cfg.pools.abilities) {
     if (!abilityRegistry.has(id)) {
       errors.push(`pools.abilities references unknown ability "${id}"`);
     }
   }
+  checkUniqueIds('pools.anomalies', cfg.pools.anomalies);
   for (const id of cfg.pools.anomalies) {
     if (!anomalyRegistry.has(id)) {
       errors.push(`pools.anomalies references unknown anomaly "${id}"`);

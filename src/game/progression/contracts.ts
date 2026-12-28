@@ -6,7 +6,21 @@ import type { AbilityId, AnomalyId, EndReason, GameStats } from '../types.ts';
  * cosmetic rendering, achievement awarding, or seasonal gameplay is active yet.
  */
 
-export type CurrencyId = 'shards_meta' | 'chrono_tokens';
+export type CurrencyId = 'chronons';
+
+export interface CurrencyDefinition {
+  readonly id: CurrencyId;
+  readonly name: string;
+  readonly symbol: string;
+}
+
+export const CURRENCY_DEFINITIONS: Readonly<Record<CurrencyId, CurrencyDefinition>> = Object.freeze({
+  chronons: {
+    id: 'chronons',
+    name: 'Chronons',
+    symbol: 'CR',
+  },
+});
 
 export interface WalletSnapshot {
   readonly balances: Readonly<Partial<Record<CurrencyId, number>>>;
