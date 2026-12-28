@@ -12,9 +12,19 @@ import type {
 import { ABILITY_ICONS, ANOMALY_ICONS, UI_ICONS } from './icons.ts';
 import { renderGuideMarkup, renderGuideSection, type GuideTabId } from './guide.ts';
 import { renderCampaignMapInto } from './campaignMap.ts';
-import { CHAPTER_1_CONFIG, getNextCampaignLevel } from '../game/content/campaign.ts';
+import { renderProfileScreenInto } from './profileScreen.ts';
+import {
+  getAllCampaignLevelIds,
+  getNextCampaignLevel,
+  getTotalCampaignLevels,
+} from '../game/content/campaign.ts';
 import type { LevelConfig } from '../game/content/levels.ts';
 import { loadCampaignSnapshot } from '../game/progression/campaign.ts';
+import {
+  getChrononBalance,
+  getDailyLoginStatus,
+  type AtomicRunRewardSummary,
+} from '../game/progression/economy.ts';
 
 export interface ScreensActions {
   onPlay: () => void;
@@ -22,6 +32,7 @@ export interface ScreensActions {
   onStartClassic: () => void;
   onNextLevel: (nextLevel: LevelConfig) => void;
   getActiveLevel: () => LevelConfig;
+  getLastRewardSummary: () => AtomicRunRewardSummary | null;
   onPause: () => void;
   onResume: () => void;
   onRestart: () => void;
@@ -154,7 +165,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
   const overlay = document.createElement('div');
   overlay.className = 'overlay lobby-mode';
 
-  let currentModal: 'main' | 'campaign' | 'howto' | 'scores' | 'settings' = 'main';
+  let currentModal: 'main' | 'campaign' | 'profile' | 'howto' | 'scores' | 'settings' = 'main';
   let settingsOrigin: 'main' | 'paused' = 'main';
   let lastSnapshot: HudSnapshot | null = null;
   let lastAnomalyId = '';
@@ -278,9 +289,12 @@ export function createScreens(actions: ScreensActions): ScreensView {
           </div>
 
           <div class="hero-stats stagger-3">
-            <div class="hero-stat"><strong class="t-em">${String(loadCampaignSnapshot().completedLevelIds.filter((id) => CHAPTER_1_CONFIG.levelIds.includes(id)).length).padStart(2, '0')}/${CHAPTER_1_CONFIG.levelIds.length}</strong><span>CAMPAIGN</span></div>
+            <div class="hero-stat"><strong class="t-em">${String(loadCampaignSnapshot().completedLevelIds.filter((id) => getAllCampaignLevelIds().includes(id)).length).padStart(2, '0')}/${getTotalCampaignLevels()}</strong><span>CAMPAIGN</span></div>
             <span class="hero-stat-sep" aria-hidden="true"></span>
-            <div class="hero-stat"><strong class="t-am">${String(actions.getActiveLevel().timeline.totalTimelines).padStart(2, '0')}T</strong><span>${actions.getActiveLevel().isCampaign ? 'NEXT STAGE' : 'CLASSIC'}</span></div>
+            <button class="hero-stat hero-stat-btn" type="button" data-action="profile-pill" aria-label="Open Profile and Chronons Wallet">
+              <strong class="t-am">${getChrononBalance().toLocaleString()} CR${getDailyLoginStatus().canClaim ? ' •' : ''}</strong>
+              <span>${getDailyLoginStatus().canClaim ? 'DAILY READY' : 'CHRONONS'}</span>
+            </button>
             ${
               bestScore > 0
                 ? `<span class="hero-stat-sep" aria-hidden="true"></span>
@@ -304,6 +318,9 @@ export function createScreens(actions: ScreensActions): ScreensView {
               </button>
               <button class="arcade-nav-item" type="button" data-action="classic">
                 ${UI_ICONS.bolt(15)}<span>CLASSIC</span>
+              </button>
+              <button class="arcade-nav-item" type="button" data-action="profile">
+                ${UI_ICONS.shield(15)}<span>PROFILE</span>
               </button>
               <button class="arcade-nav-item" type="button" data-action="howto">
                 ${UI_ICONS.guide(15)}<span>GUIDE</span>
@@ -360,6 +377,14 @@ export function createScreens(actions: ScreensActions): ScreensView {
       swapView(renderCampaignMap);
     });
     overlay.querySelector('[data-action="classic"]')?.addEventListener('click', actions.onStartClassic);
+    overlay.querySelector('[data-action="profile"]')?.addEventListener('click', () => {
+      currentModal = 'profile';
+      swapView(renderProfile);
+    });
+    overlay.querySelector('[data-action="profile-pill"]')?.addEventListener('click', () => {
+      currentModal = 'profile';
+      swapView(renderProfile);
+    });
     overlay.querySelector('[data-action="howto"]')?.addEventListener('click', () => {
       currentModal = 'howto';
       swapView(renderHowTo);
@@ -377,6 +402,17 @@ export function createScreens(actions: ScreensActions): ScreensView {
       if (actions.getLobbyDemoState().hasSaved) {
         actions.onToggleLobbyDemoMode();
       }
+    });
+  };
+
+  const renderProfile = () => {
+    overlay.className = 'overlay modal-mode';
+    replayChipEl = null;
+    renderProfileScreenInto(overlay, {
+      onBack: () => {
+        currentModal = 'main';
+        swapView(renderMainMenu);
+      },
     });
   };
 
@@ -717,6 +753,33 @@ export function createScreens(actions: ScreensActions): ScreensView {
           <span>FINAL SCORE</span>
         </div>
 
+        ${(() => {
+          const reward = actions.getLastRewardSummary();
+          if (!reward) return '';
+          const starsHtml =
+            activeLvl.isCampaign && victory
+              ? `<div class="end-stars" aria-label="${reward.starsEarned} of 3 stars">
+                  ${Array.from({ length: 3 }, (_, i) => `<span class="cmp-star${i < reward.starsEarned ? ' on' : ''}" style="--si:${i}">★</span>`).join('')}
+                </div>`
+              : '';
+          const itemsHtml = reward.lineItems
+            .map(
+              (item, idx) =>
+                `<div class="end-rw-row" style="--ri:${idx}"><span>${escapeHtml(item.label)}</span><strong>+${item.amount} CR</strong></div>`
+            )
+            .join('');
+          return `
+            <div class="end-rewards">
+              ${starsHtml}
+              ${itemsHtml}
+              <div class="end-rw-total">
+                <span>+${reward.xpGained} XP</span>
+                <strong>${reward.totalChrononsAwarded > 0 ? `+${reward.totalChrononsAwarded} CR · ` : ''}BAL ${reward.newBalance.toLocaleString()} CR</strong>
+              </div>
+            </div>
+          `;
+        })()}
+
         <div class="end-metrics">
           <div><span>TIMELINES</span><strong>${st.timelinesSurvived}/${snap.totalTimelines}</strong></div>
           <div><span>SHARDS</span><strong>${st.shardsCollectedTotal}</strong></div>
@@ -863,6 +926,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
         settingsOrigin = 'main';
         swapView(() => {
           if (currentModal === 'campaign') renderCampaignMap();
+          else if (currentModal === 'profile') renderProfile();
           else if (currentModal === 'howto') renderHowTo();
           else if (currentModal === 'scores') renderHighScores();
           else if (currentModal === 'settings') renderSettings();

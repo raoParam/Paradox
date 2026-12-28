@@ -7,8 +7,11 @@ import { BASELINE_LEVEL_CONFIG, type LevelConfig } from './game/content/levels.t
 import {
   getLatestUnlockedCampaignLevelId,
   recordCampaignAttempt,
-  recordCampaignResult,
 } from './game/progression/campaign.ts';
+import {
+  applyRunCompletionAtomic,
+  type AtomicRunRewardSummary,
+} from './game/progression/economy.ts';
 import {
   loadHudLayouts,
   mirrorProfileHorizontal,
@@ -44,6 +47,8 @@ let screens: ReturnType<typeof createScreens>;
 let hudEditor: ReturnType<typeof createHudEditor>;
 let lobbyDemo: LobbyDemoController;
 let launchTimer: number | null = null;
+let activeRunId = '';
+let lastRewardSummary: AtomicRunRewardSummary | null = null;
 
 const syncBodyEffectClasses = (lowEffects: boolean, reducedMotion: boolean) => {
   root.classList.toggle('low-effects', lowEffects);
@@ -71,11 +76,14 @@ const engine = new ParadoxEngine(
   },
   initialLevel,
   {
-    onRunStarted: ({ levelId }) => {
+    onRunStarted: ({ levelId, seed }) => {
+      activeRunId = `${levelId}-${Date.now()}-${seed}`;
+      lastRewardSummary = null;
       recordCampaignAttempt(levelId);
     },
-    onRunEnded: ({ levelId, victory, stats }) => {
-      recordCampaignResult(levelId, stats, victory);
+    onRunEnded: ({ victory, stats }) => {
+      const runId = activeRunId || `${engine.getLevel().id}-${Date.now()}`;
+      lastRewardSummary = applyRunCompletionAtomic(runId, engine.getLevel(), stats, victory);
     },
   }
 );
@@ -154,6 +162,7 @@ screens = createScreens({
     engine.startGame();
   },
   getActiveLevel: () => engine.getLevel(),
+  getLastRewardSummary: () => lastRewardSummary,
   onPause: () => engine.pause(),
   onResume: () => {
     controls.resetPointers();

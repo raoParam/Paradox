@@ -103,8 +103,12 @@ export function clearHighScores(): void {
   const storage = safeStorage();
   if (!storage) return;
   try {
+    const nowIso = new Date().toISOString();
     storage.removeItem(SCORES_KEY);
-    updateUnifiedSave((cur) => ({ ...cur, highScores: [] }), storage);
+    updateUnifiedSave(
+      (cur) => ({ ...cur, highScores: [], clearedHighScoresAtIso: nowIso }),
+      storage
+    );
   } catch {
     // ignore storage errors
   }

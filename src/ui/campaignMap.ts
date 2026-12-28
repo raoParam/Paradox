@@ -1,8 +1,10 @@
 import { ABILITY_REGISTRY } from '../game/abilities.ts';
 import { ANOMALY_REGISTRY } from '../game/anomalies.ts';
 import {
-  CHAPTER_1_CONFIG,
-  campaignLevelRegistry,
+  allLevelsRegistry,
+  campaignChapters,
+  getChapterForLevel,
+  getChapterLevels,
 } from '../game/content/campaign.ts';
 import { BASELINE_LEVEL_CONFIG, type LevelConfig } from '../game/content/levels.ts';
 import { loadCampaignSnapshot, type CampaignSnapshot } from '../game/progression/campaign.ts';
@@ -26,6 +28,12 @@ function renderDifficultyPips(level: number): string {
   ).join('');
 }
 
+function renderStars(earned: number): string {
+  return Array.from({ length: 3 }, (_, i) =>
+    `<span class="cmp-star${i < earned ? ' on' : ''}">★</span>`
+  ).join('');
+}
+
 function renderLevelPreview(level: LevelConfig, snap: CampaignSnapshot): string {
   const unlocked = snap.unlockedLevelIds.includes(level.id);
   const completed = snap.completedLevelIds.includes(level.id);
@@ -36,22 +44,25 @@ function renderLevelPreview(level: LevelConfig, snap: CampaignSnapshot): string 
     level.pools.abilities.length === 0
       ? 'NONE'
       : level.pools.abilities.length === Object.keys(ABILITY_REGISTRY).length
-        ? 'ALL 8'
+        ? `ALL ${level.pools.abilities.length}`
         : `${level.pools.abilities.length} ABILITIES`;
   const anomaliesLabel =
     level.pools.anomalies.length === 0
       ? 'NONE'
       : level.pools.anomalies.length === Object.keys(ANOMALY_REGISTRY).length
-        ? 'ALL 6'
+        ? `ALL ${level.pools.anomalies.length}`
         : level.pools.anomalies.map((id) => ANOMALY_REGISTRY[id].name).join(' · ');
 
   return `
     <div class="cmp-preview" style="--lvl-accent:${level.arena.theme.player};--lvl-wall:${level.arena.theme.wall};--lvl-shard:${level.arena.theme.shard}">
       <div class="cmp-preview-top">
         <span class="cmp-preview-code">STAGE ${orderStr}</span>
-        <span class="cmp-state-badge ${completed ? 'done' : unlocked ? 'open' : 'locked'}">
-          ${completed ? 'COMPLETED' : unlocked ? 'UNLOCKED' : 'LOCKED'}
-        </span>
+        <div class="cmp-preview-top-right">
+          <span class="cmp-stars-inline" aria-label="${rec?.bestStars ?? 0} of 3 stars">${renderStars(rec?.bestStars ?? 0)}</span>
+          <span class="cmp-state-badge ${completed ? 'done' : unlocked ? 'open' : 'locked'}">
+            ${completed ? 'COMPLETED' : unlocked ? 'UNLOCKED' : 'LOCKED'}
+          </span>
+        </div>
       </div>
       <div class="cmp-preview-title-row">
         <h3 class="cmp-preview-title">${escapeHtml(level.name)}</h3>
@@ -89,7 +100,7 @@ function renderLevelPreview(level: LevelConfig, snap: CampaignSnapshot): string 
               <span>ATTEMPTS <strong>${rec.attempts}</strong></span>
               ${rec.bestTimeSec !== null ? `<span>FASTEST <strong>${rec.bestTimeSec.toFixed(1)}s</strong></span>` : ''}
             </div>`
-          : `<div class="cmp-record-strip empty"><span>NO ATTEMPTS YET</span></div>`
+          : `<div class="cmp-record-strip empty"><span>FIRST CLEAR REWARD: <strong>150 CR</strong></span></div>`
       }
 
       <div class="cmp-preview-actions">
@@ -119,40 +130,63 @@ export function renderCampaignMapInto(
   initialSelectedId: string | undefined,
   callbacks: CampaignMapCallbacks
 ): void {
-  const chapter = CHAPTER_1_CONFIG;
-  const levels = chapter.levelIds.map((id) => campaignLevelRegistry.get(id));
+  const chapters = campaignChapters;
   const snap = loadCampaignSnapshot();
-  const clearedCount = levels.filter((l) => snap.completedLevelIds.includes(l.id)).length;
-  const progressPct = Math.round((clearedCount / Math.max(1, levels.length)) * 100);
+
+  const initialChapter =
+    (initialSelectedId ? getChapterForLevel(initialSelectedId) : null) ?? chapters[0];
+  let activeChapterId = initialChapter.id;
+
+  const pickDefaultLevel = (chapterId: string): string => {
+    const lvls = getChapterLevels(chapterId);
+    const nextOpen = lvls.find(
+      (l) => snap.unlockedLevelIds.includes(l.id) && !snap.completedLevelIds.includes(l.id)
+    );
+    return nextOpen?.id ?? lvls[0]?.id ?? BASELINE_LEVEL_CONFIG.id;
+  };
 
   let selectedId =
-    initialSelectedId && campaignLevelRegistry.has(initialSelectedId)
+    initialSelectedId && allLevelsRegistry.has(initialSelectedId) && getChapterForLevel(initialSelectedId)?.id === activeChapterId
       ? initialSelectedId
-      : (() => {
-          const nextOpen = levels.find(
-            (l) => snap.unlockedLevelIds.includes(l.id) && !snap.completedLevelIds.includes(l.id)
-          );
-          return nextOpen?.id ?? levels[0].id;
-        })();
+      : pickDefaultLevel(activeChapterId);
 
   const draw = () => {
-    const selectedLevel = campaignLevelRegistry.get(selectedId);
+    const chapter = chapters.find((c) => c.id === activeChapterId) ?? chapters[0];
+    const levels = getChapterLevels(chapter.id);
+    const selectedLevel = allLevelsRegistry.tryGet(selectedId) ?? levels[0] ?? BASELINE_LEVEL_CONFIG;
+    const clearedCount = levels.filter((l) => snap.completedLevelIds.includes(l.id)).length;
+    const chapterStars = levels.reduce((acc, l) => acc + (snap.levelRecords[l.id]?.bestStars ?? 0), 0);
+    const maxChapterStars = levels.length * 3;
+    const progressPct = Math.round((clearedCount / Math.max(1, levels.length)) * 100);
+
     container.innerHTML = `
       <div class="modal-sheet modal-sheet-wide cmp-sheet">
         <div class="sheet-head">
           <div class="cmp-title-wrap">
-            <span class="eyebrow">CHAPTER 0${chapter.order}</span>
+            <span class="eyebrow">CHAPTER ${String(chapter.order).padStart(2, '0')}</span>
             <h2 class="sheet-title">${escapeHtml(chapter.name.toUpperCase())}</h2>
           </div>
           <div class="cmp-head-actions">
-            <button class="sheet-action-btn" type="button" data-cmp-classic>CLASSIC (6T)</button>
+            <button class="sheet-action-btn" type="button" data-cmp-classic>CLASSIC (${BASELINE_LEVEL_CONFIG.timeline.totalTimelines}T)</button>
             <button class="sheet-close" type="button" data-cmp-back>${UI_ICONS.back(13)}<span>LOBBY</span></button>
           </div>
         </div>
 
+        ${
+          chapters.length > 1
+            ? `<div class="cmp-chapter-tabs" role="tablist">
+                ${chapters
+                  .map(
+                    (ch) => `<button type="button" role="tab" class="cmp-ch-tab${ch.id === chapter.id ? ' active' : ''}" data-cmp-ch="${escapeHtml(ch.id)}">CH ${String(ch.order).padStart(2, '0')} · ${escapeHtml(ch.name.toUpperCase())}</button>`
+                  )
+                  .join('')}
+              </div>`
+            : ''
+        }
+
         <div class="cmp-progress-bar-wrap">
           <div class="cmp-progress-meta">
-            <span>CAMPAIGN PROGRESS</span>
+            <span>PROGRESS · ★ ${chapterStars}/${maxChapterStars}</span>
             <strong>${clearedCount} / ${levels.length} CLEARED</strong>
           </div>
           <div class="cmp-progress-track">
@@ -161,7 +195,7 @@ export function renderCampaignMapInto(
         </div>
 
         <div class="cmp-body">
-          <div class="cmp-nodes" role="list" aria-label="Chapter 1 Levels">
+          <div class="cmp-nodes" role="list" aria-label="${escapeHtml(chapter.name)} Levels">
             ${levels
               .map((lvl, idx) => {
                 const unlocked = snap.unlockedLevelIds.includes(lvl.id);
@@ -183,7 +217,9 @@ export function renderCampaignMapInto(
                       <strong>${escapeHtml(lvl.name)}</strong>
                       <small>${lvl.timeline.totalTimelines}T · ${lvl.timeline.shardsPerTimeline}S · ${lvl.timeline.durationSec}s${rec?.bestScore ? ` · ${rec.bestScore}` : ''}</small>
                     </span>
-                    <span class="cmp-node-status">${completed ? '✓' : unlocked ? '›' : '✕'}</span>
+                    <span class="cmp-node-status">
+                      ${completed ? `<span class="cmp-node-stars">${renderStars(rec?.bestStars ?? 1)}</span>` : unlocked ? '›' : '✕'}
+                    </span>
                   </button>
                 `;
               })
@@ -199,10 +235,19 @@ export function renderCampaignMapInto(
 
     container.querySelector('[data-cmp-back]')?.addEventListener('click', callbacks.onBack);
     container.querySelector('[data-cmp-classic]')?.addEventListener('click', callbacks.onStartClassic);
+    container.querySelectorAll<HTMLButtonElement>('[data-cmp-ch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const chId = btn.dataset.cmpCh;
+        if (!chId) return;
+        activeChapterId = chId;
+        selectedId = pickDefaultLevel(chId);
+        draw();
+      });
+    });
     container.querySelectorAll<HTMLButtonElement>('[data-cmp-node]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.cmpNode;
-        if (!id || !campaignLevelRegistry.has(id)) return;
+        if (!id || !allLevelsRegistry.has(id)) return;
         selectedId = id;
         draw();
       });
@@ -210,7 +255,7 @@ export function renderCampaignMapInto(
     container.querySelector<HTMLButtonElement>('[data-cmp-play]')?.addEventListener('click', (e) => {
       const id = (e.currentTarget as HTMLButtonElement).dataset.cmpPlay;
       if (!id) return;
-      const lvl = campaignLevelRegistry.tryGet(id) ?? BASELINE_LEVEL_CONFIG;
+      const lvl = allLevelsRegistry.tryGet(id) ?? BASELINE_LEVEL_CONFIG;
       callbacks.onStartLevel(lvl);
     });
   };

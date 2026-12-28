@@ -328,32 +328,64 @@ export const CHAPTER_1_CONFIG: ChapterConfig = Object.freeze({
   levelIds: CHAPTER_1_LEVELS.map((l) => l.id),
 });
 
-export const ALL_CHAPTERS: readonly ChapterConfig[] = Object.freeze([
-  CHAPTER_1_CONFIG,
-  BASELINE_CHAPTER_CONFIG,
-]);
+export const campaignChapters: readonly ChapterConfig[] = Object.freeze(
+  [CHAPTER_1_CONFIG].sort((a, b) => a.order - b.order)
+);
 
-export const campaignChapters: readonly ChapterConfig[] = Object.freeze([CHAPTER_1_CONFIG]);
+export const ALL_CHAPTERS: readonly ChapterConfig[] = Object.freeze(
+  [...campaignChapters, BASELINE_CHAPTER_CONFIG].sort((a, b) => a.order - b.order)
+);
 
-export const campaignLevelRegistry = createRegistry<string, LevelConfig>('campaign-levels', [
-  ...CHAPTER_1_LEVELS,
-]);
-
+/**
+ * Single consolidated registry holding Classic mode and every registered campaign level.
+ * Future chapters simply register their LevelConfig entries here.
+ */
 export const allLevelsRegistry = createRegistry<string, LevelConfig>('all-levels', [
   BASELINE_LEVEL_CONFIG,
   ...CHAPTER_1_LEVELS,
 ]);
 
+/** Kept as an alias for callers needing direct access to campaign levels. */
+export const campaignLevelRegistry = allLevelsRegistry;
+
 export function getLevelById(id: string): LevelConfig {
   return allLevelsRegistry.tryGet(id) ?? BASELINE_LEVEL_CONFIG;
 }
 
+export function getChapterLevels(chapterId: string): LevelConfig[] {
+  const chapter = ALL_CHAPTERS.find((c) => c.id === chapterId);
+  if (!chapter) return [];
+  return chapter.levelIds
+    .map((id) => allLevelsRegistry.tryGet(id))
+    .filter((l): l is LevelConfig => Boolean(l));
+}
+
+export function getAllCampaignLevelIds(): string[] {
+  const out: string[] = [];
+  for (const ch of campaignChapters) {
+    for (const id of ch.levelIds) out.push(id);
+  }
+  return out;
+}
+
+export function getTotalCampaignLevels(): number {
+  return getAllCampaignLevelIds().length;
+}
+
+export function getDefaultUnlockedLevelIds(): string[] {
+  const ordered = getAllCampaignLevelIds();
+  return ordered.length > 0 ? [ordered[0]] : [];
+}
+
+/**
+ * Generalized sequential progression across any number of chapters.
+ * Clearing the last level of Chapter N seamlessly unlocks the first level of Chapter N+1.
+ */
 export function getNextCampaignLevel(levelId: string): LevelConfig | null {
-  for (const chapter of campaignChapters) {
-    const idx = chapter.levelIds.indexOf(levelId);
-    if (idx >= 0 && idx + 1 < chapter.levelIds.length) {
-      return campaignLevelRegistry.get(chapter.levelIds[idx + 1]);
-    }
+  const ordered = getAllCampaignLevelIds();
+  const idx = ordered.indexOf(levelId);
+  if (idx >= 0 && idx + 1 < ordered.length) {
+    return allLevelsRegistry.tryGet(ordered[idx + 1]) ?? null;
   }
   return null;
 }
