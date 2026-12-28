@@ -24,6 +24,7 @@ import {
 } from './content/levels.ts';
 import { NOOP_PROGRESSION_HOOKS, type ProgressionHooks } from './progression/contracts.ts';
 import { InputController } from './input.ts';
+import { FractureRuntime } from './fractureRuntime.ts';
 import { ReplayEngine } from './replay.ts';
 import { ArenaRenderer, type RenderState } from './renderer.ts';
 import { loadSettings, recordHighScore, saveLastLobbyRecording } from './state.ts';
@@ -137,6 +138,7 @@ export class ParadoxSimulation {
   private rng: () => number = createSeededRng(1337);
   private audio?: SoundEngine;
   public readonly level: LevelConfig;
+  public readonly fracture = new FractureRuntime();
   private hooks: ProgressionHooks;
 
   constructor(
@@ -231,6 +233,7 @@ export class ParadoxSimulation {
     this.runSeed = seed ?? Math.floor(Math.random() * 1_000_000_000);
     this.rng = createSeededRng(this.runSeed);
     this.replay.reset();
+    this.fracture.reset();
     this.screen = 'playing';
     this.timeline = 1;
     this.tickInTimeline = 0;
@@ -391,9 +394,17 @@ export class ParadoxSimulation {
 
     // Spawn all recorded past timelines as synchronized, visually distinct clones
     this.clones = [];
-    const count = this.replay.getRecordingCount();
+    const totalRecorded = this.replay.getRecordingCount();
+    const echoCap = this.level.fracture?.maxActiveEchoes ?? totalRecorded;
+    const count = Math.min(totalRecorded, Math.max(0, echoCap));
     for (let i = 0; i < count; i++) {
-      const firstFrame = this.replay.sample(i, 0);
+      const startTick = this.fracture.resolvePlaybackTick(
+        0,
+        this.replay.getRecordings()[i]?.frames.length ?? 0,
+        this.timeline,
+        this.level.fracture
+      );
+      const firstFrame = this.replay.sample(i, startTick);
       this.clones.push({
         id: this.nextCloneId++,
         sourceTimeline: i + 1,
@@ -411,6 +422,19 @@ export class ParadoxSimulation {
         nearMissCooldownTicks: 0,
         color: this.level.arena.theme.clonePalette[i % this.level.arena.theme.clonePalette.length],
       });
+    }
+
+    // Anomaly Collision secondary hazard & Paradox Boss on final timeline
+    this.fracture.pickSecondaryAnomaly(
+      this.activeAnomaly?.id ?? null,
+      this.level.pools.anomalies,
+      this.level.fracture,
+      this.rng
+    );
+    if (this.timeline === this.level.timeline.totalTimelines) {
+      this.fracture.spawnBossIfNeeded(this.level.fracture, spawn.x, spawn.y);
+    } else {
+      this.fracture.boss = null;
     }
 
     // Guarantee reachable shard placement even under Shrinking Arena or Black Hole!
@@ -881,7 +905,14 @@ export class ParadoxSimulation {
       if (clone.hitFlashTicks > 0) clone.hitFlashTicks--;
       if (clone.nearMissCooldownTicks > 0) clone.nearMissCooldownTicks--;
 
-      const frame = this.replay.sample(i, this.cloneTickInTimeline);
+      const recLen = this.replay.getRecordings()[i]?.frames.length ?? 0;
+      const sampleTick = this.fracture.resolvePlaybackTick(
+        this.cloneTickInTimeline,
+        recLen,
+        this.timeline,
+        this.level.fracture
+      );
+      const frame = this.replay.sample(i, sampleTick);
       if (!frame) {
         clone.active = false;
         continue;
@@ -1385,11 +1416,15 @@ export class ParadoxSimulation {
     }
 
     // Pause gameplay and present 3 random roguelike ability cards from the level pool!
+    const availablePool = this.fracture.filterAvailableAbilities(
+      this.level.pools.abilities,
+      this.level.fracture
+    );
     this.abilityChoices = pickRandomAbilityCards(
       3,
       this.rng,
       this.activeAbilityId !== null,
-      this.level.pools.abilities
+      availablePool
     );
     if (this.abilityChoices.length === 0) {
       // Empty or exhausted ability pool: advance cleanly instead of blocking progression
@@ -1791,6 +1826,8 @@ export class ParadoxEngine {
         flashColor: this.sim.flashColor,
         isMenuBackdrop: false,
         level: this.sim.level,
+        fusionTelegraph: this.sim.fracture.fusionTelegraph,
+        boss: this.sim.fracture.boss,
         settings: this.settings,
       };
       this.renderer.render(renderState);

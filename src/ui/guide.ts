@@ -1,5 +1,6 @@
 import { ABILITY_REGISTRY, ALL_ABILITY_IDS, type AbilityDefinition } from '../game/abilities.ts';
 import { ANOMALY_REGISTRY, ALL_ANOMALY_IDS, type AnomalyDefinition } from '../game/anomalies.ts';
+import { CURSED_ABILITIES, FRACTURE_MECHANICS } from '../game/content/fracture.ts';
 import { GAME_CONFIG, type AbilityId, type AnomalyId } from '../game/types.ts';
 import { ABILITY_ICONS, ANOMALY_ICONS, UI_ICONS } from './icons.ts';
 
@@ -233,6 +234,24 @@ function renderBasicsSection(level: {
           <div><span>Timeline Clear</span><strong class="t-em">+${level.scoring.perTimelineClear}</strong></div>
           <div><span>Victory HP Bonus</span><strong class="t-em">+${level.scoring.perVictoryHpBonus}/HP</strong></div>
         </div>
+      </div>
+
+      <div class="guide-block">
+        <h3>REALITY FRACTURE (CHAPTER 2)</h3>
+        <ul class="brief-list">
+          ${FRACTURE_MECHANICS.map(
+            (m) => `<li><span class="brief-ico" style="color:${m.accent}">◆</span><span><strong>${m.name}:</strong> ${m.description}</span></li>`
+          ).join('')}
+        </ul>
+      </div>
+
+      <div class="guide-block">
+        <h3>CURSED ABILITIES</h3>
+        <ul class="brief-list">
+          ${CURSED_ABILITIES.map(
+            (c) => `<li><span class="brief-ico" style="color:${c.accent}">✦</span><span><strong>${c.name} (${c.kind.toUpperCase()}):</strong> ${c.effectText} <em style="color:#fb7185">Drawback: ${c.drawbackText}</em></span></li>`
+          ).join('')}
+        </ul>
       </div>
 
       <div class="guide-block">

@@ -6,6 +6,7 @@ import {
   getChapterForLevel,
   getChapterLevels,
 } from '../game/content/campaign.ts';
+import { getFractureMechanicLabels } from '../game/content/fracture.ts';
 import { BASELINE_LEVEL_CONFIG, type LevelConfig } from '../game/content/levels.ts';
 import { loadCampaignSnapshot, type CampaignSnapshot } from '../game/progression/campaign.ts';
 import { UI_ICONS } from './icons.ts';
@@ -91,6 +92,12 @@ function renderLevelPreview(level: LevelConfig, snap: CampaignSnapshot): string 
       <div class="cmp-pool-rows">
         <div class="cmp-pool-row"><span>ABILITIES</span><strong>${escapeHtml(abilitiesLabel)}</strong></div>
         <div class="cmp-pool-row"><span>ANOMALIES</span><strong>${escapeHtml(anomaliesLabel)}</strong></div>
+        ${(() => {
+          const fl = getFractureMechanicLabels(level.fracture);
+          return fl.length > 0
+            ? `<div class="cmp-pool-row"><span>FRACTURE</span><strong style="color:#c084fc">${escapeHtml(fl.join(' · '))}</strong></div>`
+            : '';
+        })()}
       </div>
 
       ${

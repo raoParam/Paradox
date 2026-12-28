@@ -328,8 +328,10 @@ export const CHAPTER_1_CONFIG: ChapterConfig = Object.freeze({
   levelIds: CHAPTER_1_LEVELS.map((l) => l.id),
 });
 
+import { CHAPTER_2_CONFIG, CHAPTER_2_LEVELS } from './fractureCampaign.ts';
+
 export const campaignChapters: readonly ChapterConfig[] = Object.freeze(
-  [CHAPTER_1_CONFIG].sort((a, b) => a.order - b.order)
+  [CHAPTER_1_CONFIG, CHAPTER_2_CONFIG].sort((a, b) => a.order - b.order)
 );
 
 export const ALL_CHAPTERS: readonly ChapterConfig[] = Object.freeze(
@@ -343,6 +345,7 @@ export const ALL_CHAPTERS: readonly ChapterConfig[] = Object.freeze(
 export const allLevelsRegistry = createRegistry<string, LevelConfig>('all-levels', [
   BASELINE_LEVEL_CONFIG,
   ...CHAPTER_1_LEVELS,
+  ...CHAPTER_2_LEVELS,
 ]);
 
 /** Kept as an alias for callers needing direct access to campaign levels. */

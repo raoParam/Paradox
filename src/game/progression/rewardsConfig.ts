@@ -1,4 +1,5 @@
 import { CHAPTER_1_ID } from '../content/campaign.ts';
+import { CHAPTER_2_ID } from '../content/fractureCampaign.ts';
 import type { LevelConfig } from '../content/levels.ts';
 import type { PlayerProfileV3 } from '../persistence/schema.ts';
 
@@ -141,6 +142,22 @@ export const CHAPTER_MILESTONES: readonly ChapterMilestoneDef[] = Object.freeze(
     kind: 'total_stars',
     threshold: 30,
     rewardChronons: 400,
+  },
+  {
+    id: 'ms-ch2-half',
+    chapterId: CHAPTER_2_ID,
+    name: 'Fracture Veteran',
+    kind: 'levels_cleared',
+    threshold: 5,
+    rewardChronons: 200,
+  },
+  {
+    id: 'ms-ch2-clear',
+    chapterId: CHAPTER_2_ID,
+    name: 'Reality Restored',
+    kind: 'levels_cleared',
+    threshold: 10,
+    rewardChronons: 450,
   },
 ]);
 

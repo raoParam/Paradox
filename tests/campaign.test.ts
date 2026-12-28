@@ -91,7 +91,8 @@ describe('Chapter 1: Awakening campaign configuration', () => {
     expect(CHAPTER_1_LEVELS[9].pools.anomalies.length).toBeGreaterThanOrEqual(6);
 
     expect(getNextCampaignLevel('ch1-01')?.id).toBe('ch1-02');
-    expect(getNextCampaignLevel('ch1-10')).toBeNull();
+    expect(getNextCampaignLevel('ch1-10')?.id).toBe('ch2-01');
+    expect(getNextCampaignLevel('ch2-10')).toBeNull();
   });
 
   it('rejects unsafe config combinations (anomaliesStartAtTimeline, attackRadius, empty theme)', () => {

@@ -1,6 +1,7 @@
 import type { AnomalyDefinition } from './anomalies.ts';
 import type { CosmeticItemDef, ShipShapeMeta } from './content/cosmetics.ts';
 import { BASELINE_LEVEL_CONFIG, type ArenaThemeConfig, type LevelConfig } from './content/levels.ts';
+import type { EchoFusionTelegraph, ParadoxBossEntity } from './fractureRuntime.ts';
 import { getEquippedCosmeticDef } from './progression/cosmetics.ts';
 import {
   type CloneEntity,
@@ -137,6 +138,8 @@ export interface RenderState {
   flashColor: string;
   isMenuBackdrop: boolean;
   level?: LevelConfig;
+  fusionTelegraph?: EchoFusionTelegraph | null;
+  boss?: ParadoxBossEntity | null;
   settings: GameSettings;
 }
 
@@ -269,13 +272,16 @@ export class ArenaRenderer {
 
     this.drawArena(ctx, state);
     this.drawAnomalyUnderlay(ctx, state);
+    this.drawObstacles(ctx);
     this.drawPortals(ctx, state.portalPair, state.timeSec, state.settings.reducedMotion);
     this.drawMeteors(ctx, state.meteors, state.settings.reducedMotion);
     this.drawShards(ctx, state.shards, state.timeSec, state.settings.reducedMotion);
     this.drawBombs(ctx, state.bombs, state.timeSec);
     this.drawWaves(ctx, state.waves);
     this.drawBeams(ctx, state.beams);
+    this.drawFusionTelegraph(ctx, state.fusionTelegraph);
     this.drawClones(ctx, state.clones, state.timeSec, state.settings.reducedMotion);
+    this.drawBoss(ctx, state.boss, state.timeSec);
     if (!state.isMenuBackdrop) {
       this.drawPlayer(ctx, state.player, state.playerTrail, state.timeSec);
     }
@@ -1120,6 +1126,108 @@ export class ArenaRenderer {
     ctx.fillStyle = '#f8fafc';
     ctx.font = '900 56px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillText(`${state.countdownValue}`, 0, 2);
+    ctx.restore();
+  }
+
+  private drawObstacles(ctx: CanvasRenderingContext2D): void {
+    const obstacles = this.level.fracture?.obstacles;
+    if (!obstacles || obstacles.length === 0) return;
+    const theme = this.getEffectiveTheme();
+    for (const obs of obstacles) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(obs.x, obs.y, obs.radius, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(15, 23, 34, 0.92)';
+      ctx.fill();
+      ctx.strokeStyle = theme.wall;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(obs.x, obs.y, obs.radius * 0.55, 0, Math.PI * 2);
+      ctx.strokeStyle = hexToRgba(theme.player, 0.28);
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawFusionTelegraph(
+    ctx: CanvasRenderingContext2D,
+    fusion?: EchoFusionTelegraph | null
+  ): void {
+    if (!fusion) return;
+    const pct = 1 - fusion.ticksRemaining / Math.max(1, fusion.maxTicks);
+    ctx.save();
+    ctx.strokeStyle = `rgba(244, 63, 94, ${0.35 + pct * 0.55})`;
+    ctx.lineWidth = 2 + pct * 2;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(fusion.ax, fusion.ay);
+    ctx.lineTo(fusion.bx, fusion.by);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.beginPath();
+    ctx.arc(fusion.x, fusion.y, 16 + pct * 38, 0, Math.PI * 2);
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawBoss(
+    ctx: CanvasRenderingContext2D,
+    boss: ParadoxBossEntity | null | undefined,
+    timeSec: number
+  ): void {
+    if (!boss || !boss.active) return;
+    const phaseColor = boss.phase === 3 ? '#ef4444' : boss.phase === 2 ? '#e879f9' : '#fb7185';
+    ctx.save();
+    ctx.translate(boss.x, boss.y);
+
+    // Outer rotating phase ring
+    ctx.save();
+    ctx.rotate(timeSec * (1.2 + boss.phase * 0.6));
+    ctx.strokeStyle = phaseColor;
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < boss.phase + 2; i++) {
+      const a0 = (i * Math.PI * 2) / (boss.phase + 2);
+      ctx.beginPath();
+      ctx.arc(0, 0, boss.radius + 14, a0, a0 + 0.72);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Core hull
+    ctx.beginPath();
+    ctx.arc(0, 0, boss.radius, 0, Math.PI * 2);
+    ctx.fillStyle = boss.hitFlashTicks > 0 ? '#ffffff' : phaseColor;
+    ctx.globalAlpha = boss.hitFlashTicks > 0 ? 0.9 : 0.25;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = phaseColor;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.rotate(boss.angle);
+    drawShipGeometry(ctx, 'sovereign', boss.radius * 0.78, boss.hitFlashTicks > 0 ? '#ffffff' : phaseColor, '#f8fafc', '#f8fafc');
+    ctx.restore();
+
+    // Boss HP bar overhead
+    const bw = 96;
+    const bh = 6;
+    const bx = boss.x - bw / 2;
+    const by = boss.y - boss.radius - 28;
+    const hpPct = Math.max(0, Math.min(1, boss.hp / Math.max(1, boss.maxHp)));
+    ctx.save();
+    ctx.fillStyle = 'rgba(4, 6, 12, 0.85)';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = phaseColor;
+    ctx.fillRect(bx, by, bw * hpPct, bh);
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx, by, bw, bh);
     ctx.restore();
   }
 }

@@ -1,5 +1,6 @@
 import { abilityRegistry } from '../abilities.ts';
 import { anomalyRegistry } from '../anomalies.ts';
+import { cursedAbilityRegistry, type FractureConfig } from './fracture.ts';
 import {
   CLONE_PALETTE,
   GAME_CONFIG,
@@ -77,6 +78,7 @@ export interface LevelConfig {
     readonly abilities: readonly AbilityId[];
     readonly anomalies: readonly AnomalyId[];
   };
+  readonly fracture?: FractureConfig;
 }
 
 export interface ChapterConfig {
@@ -209,6 +211,48 @@ export function validateLevelConfig(cfg: LevelConfig): LevelValidationResult {
   for (const id of cfg.pools.anomalies) {
     if (!anomalyRegistry.has(id)) {
       errors.push(`pools.anomalies references unknown anomaly "${id}"`);
+    }
+  }
+
+  if (cfg.fracture) {
+    const f = cfg.fracture;
+    if (f.abilityExhaustion?.enabled) {
+      checkInt('fracture.abilityExhaustion.cycleLength', f.abilityExhaustion.cycleLength);
+    }
+    if (f.timeDebt?.enabled) {
+      checkInt('fracture.timeDebt.hpCostPerBorrow', f.timeDebt.hpCostPerBorrow);
+      checkPos('fracture.timeDebt.bonusSec', f.timeDebt.bonusSec);
+      checkInt('fracture.timeDebt.maxUses', f.timeDebt.maxUses);
+    }
+    if (f.lastChance?.enabled) {
+      checkPos('fracture.lastChance.survivalSec', f.lastChance.survivalSec);
+      checkInt('fracture.lastChance.restoreHp', f.lastChance.restoreHp);
+    }
+    if (f.paradoxBoss?.enabled) {
+      checkInt('fracture.paradoxBoss.baseHp', f.paradoxBoss.baseHp);
+      checkInt('fracture.paradoxBoss.phases', f.paradoxBoss.phases);
+    }
+    if (f.cursedPool) {
+      checkUniqueIds('fracture.cursedPool', f.cursedPool);
+      for (const cid of f.cursedPool) {
+        if (!cursedAbilityRegistry.has(cid)) {
+          errors.push(`fracture.cursedPool references unknown cursed ability "${cid}"`);
+        }
+      }
+    }
+    if (f.obstacles) {
+      for (let i = 0; i < f.obstacles.length; i++) {
+        const obs = f.obstacles[i];
+        checkPos(`fracture.obstacles[${i}].radius`, obs.radius);
+        if (
+          obs.x - obs.radius < cfg.arena.margin ||
+          obs.x + obs.radius > cfg.arena.width - cfg.arena.margin ||
+          obs.y - obs.radius < cfg.arena.margin ||
+          obs.y + obs.radius > cfg.arena.height - cfg.arena.margin
+        ) {
+          errors.push(`fracture.obstacles[${i}] extends outside playable arena bounds`);
+        }
+      }
     }
   }
 
