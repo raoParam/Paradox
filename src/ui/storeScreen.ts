@@ -134,12 +134,28 @@ export function renderStoreScreenInto(
       return true;
     });
 
+    const loadoutStripHtml =
+      mode === 'collection'
+        ? `<div class="vault-loadout-strip" aria-label="Active Loadout">
+            ${(['ship', 'arena_theme', 'trail', 'pulse', 'dash', 'banner'] as CosmeticSlot[])
+              .map((slot) => {
+                const eqId = equipped[slot];
+                const eqItem = COSMETIC_ITEMS.find((c) => c.id === eqId);
+                return `<button type="button" class="vault-slot-chip${activeSlot === slot ? ' active' : ''}" data-store-slot="${slot}" style="--item-accent:${eqItem?.accent ?? '#38bdf8'}">
+                  <span>${slot.replace('_', ' ').toUpperCase()}</span>
+                  <strong>${escapeHtml(eqItem?.name ?? 'DEFAULT')}</strong>
+                </button>`;
+              })
+              .join('')}
+          </div>`
+        : '';
+
     container.innerHTML = `
-      <div class="modal-sheet modal-sheet-wide store-sheet">
+      <div class="modal-sheet modal-sheet-wide store-sheet store-v2">
         <div class="sheet-head">
           <div class="cmp-title-wrap">
-            <span class="eyebrow">COSMETICS ONLY // NO PAY-TO-WIN</span>
-            <h2 class="sheet-title">${mode === 'collection' ? 'COLLECTION' : 'CHRONON STORE'}</h2>
+            <span class="eyebrow">${mode === 'collection' ? 'LOADOUT VAULT' : 'COSMETICS'}</span>
+            <h2 class="sheet-title">${mode === 'collection' ? 'COLLECTION' : 'STORE'}</h2>
           </div>
           <div class="store-head-right">
             <span class="store-bal-pill">${balance.toLocaleString()} <small>CR</small></span>
@@ -159,6 +175,7 @@ export function renderStoreScreenInto(
           </div>
         </div>
 
+        ${loadoutStripHtml}
         ${statusMsg ? `<div class="store-status ${statusTone}">${escapeHtml(statusMsg)}</div>` : ''}
 
         <div class="store-grid">
