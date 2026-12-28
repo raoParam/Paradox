@@ -124,6 +124,16 @@ const onResize = () => {
 window.addEventListener('resize', onResize);
 window.addEventListener('orientationchange', onResize);
 
+window.addEventListener(
+  'pointermove',
+  (e) => {
+    if (engine.sim.screen === 'menu') {
+      lobbyDemo.setPointer(e.clientX, e.clientY);
+    }
+  },
+  { passive: true }
+);
+
 // Pause both real gameplay and lobby background animations when tab/app is hidden
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {

@@ -848,38 +848,68 @@ export class ArenaRenderer {
 
     ctx.save();
     if (!state.settings.reducedMotion) {
-      ctx.beginPath();
-      ctx.arc(center, center, progress * GAME_CONFIG.arenaWidth * 0.72, 0, Math.PI * 2);
+      // Fragmented counter-rotating shockwave rings
+      ctx.save();
+      ctx.translate(center, center);
+      ctx.rotate(progress * 1.4);
       ctx.strokeStyle = accent;
-      ctx.globalAlpha = alpha * 0.65;
-      ctx.lineWidth = 4;
-      ctx.stroke();
+      ctx.globalAlpha = alpha * 0.72;
+      ctx.lineWidth = 3;
+      const r1 = 90 + progress * GAME_CONFIG.arenaWidth * 0.56;
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.arc(0, 0, r1, i * (Math.PI / 2) + 0.14, i * (Math.PI / 2) + 1.05);
+        ctx.stroke();
+      }
+      ctx.rotate(-progress * 2.6);
+      ctx.globalAlpha = alpha * 0.38;
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.arc(0, 0, r1 * 0.68, i * ((Math.PI * 2) / 3) + 0.25, i * ((Math.PI * 2) / 3) + 1.45);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Subtle horizontal temporal scan veil
+      const veilGrad = ctx.createLinearGradient(0, center - 90, 0, center + 90);
+      veilGrad.addColorStop(0, 'rgba(4, 6, 10, 0)');
+      veilGrad.addColorStop(0.5, 'rgba(4, 6, 10, 0.84)');
+      veilGrad.addColorStop(1, 'rgba(4, 6, 10, 0)');
+      ctx.globalAlpha = Math.min(1, alpha * 1.4);
+      ctx.fillStyle = veilGrad;
+      ctx.fillRect(0, center - 110, GAME_CONFIG.arenaWidth, 220);
     }
 
-    ctx.globalAlpha = Math.min(1, alpha * 1.45);
-    ctx.fillStyle = 'rgba(5, 7, 10, 0.86)';
-    ctx.fillRect(center - 240, center - 64, 480, 128);
+    // Razor hairline rules instead of rectangular box
+    ctx.globalAlpha = Math.min(1, alpha * 1.5);
+    const halfLine = 220 * (state.settings.reducedMotion ? 1 : Math.min(1, progress * 3.2));
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.8;
-    ctx.strokeRect(center - 240, center - 64, 480, 128);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(center - halfLine, center - 54);
+    ctx.lineTo(center + halfLine, center - 54);
+    ctx.moveTo(center - halfLine, center + 54);
+    ctx.lineTo(center + halfLine, center + 54);
+    ctx.stroke();
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#f8fafc';
-    ctx.font = '800 32px ui-sans-serif, system-ui, -apple-system, sans-serif';
-    ctx.fillText(`TIMELINE 0${state.timeline}`, center, center - 24);
+    ctx.font = '900 42px ui-sans-serif, system-ui, -apple-system, sans-serif';
+    ctx.fillText(`TIMELINE 0${state.timeline}`, center, center - 18);
 
     if (state.activeAnomaly) {
       ctx.fillStyle = accent;
-      ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(`${state.activeAnomaly.icon}  ANOMALY: ${state.activeAnomaly.name}`, center, center + 10);
+      ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(`ANOMALY // ${state.activeAnomaly.name}`, center, center + 16);
       ctx.fillStyle = '#cbd5e1';
       ctx.font = '500 12px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(state.activeAnomaly.description, center, center + 36);
+      ctx.fillText(state.activeAnomaly.description, center, center + 38);
     } else {
       ctx.fillStyle = COLORS.player;
-      ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText('COLLECT 3 SHARDS · SURVIVE 15S', center, center + 18);
+      ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText('COLLECT 3 SHARDS · SURVIVE 15S', center, center + 22);
     }
     ctx.restore();
   }
@@ -887,20 +917,35 @@ export class ArenaRenderer {
   private drawCountdownOverlay(ctx: CanvasRenderingContext2D, state: RenderState): void {
     if (state.countdownValue <= 0 || state.isMenuBackdrop) return;
     const center = GAME_CONFIG.arenaWidth / 2;
+    const beatFrac =
+      (state.timeSec * 60) % GAME_CONFIG.countdownTicksPerBeat / GAME_CONFIG.countdownTicksPerBeat;
     ctx.save();
+    ctx.translate(center, center);
+
+    // Fragmented pulsing reticle ring
+    const ringR = 54 + (state.settings.reducedMotion ? 0 : beatFrac * 18);
+    ctx.strokeStyle = COLORS.player;
+    ctx.globalAlpha = state.settings.reducedMotion ? 0.85 : 1 - beatFrac * 0.45;
+    ctx.lineWidth = 2.4;
+    ctx.rotate(state.settings.reducedMotion ? 0 : state.timeSec * 1.4);
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, i * (Math.PI / 2) + 0.18, i * (Math.PI / 2) + 1.12);
+      ctx.stroke();
+    }
+    ctx.rotate(state.settings.reducedMotion ? 0 : -state.timeSec * 1.4);
+
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgba(4, 6, 10, 0.46)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 44, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(5, 7, 10, 0.52)';
-    ctx.beginPath();
-    ctx.arc(center, center, 54, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = COLORS.player;
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-
     ctx.fillStyle = '#f8fafc';
-    ctx.font = '900 52px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`${state.countdownValue}`, center, center + 2);
+    ctx.font = '900 56px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(`${state.countdownValue}`, 0, 2);
     ctx.restore();
   }
 }
