@@ -15,6 +15,12 @@ import {
   normalizeVector,
   ringHitsCircle,
 } from './collision.ts';
+import {
+  BASELINE_LEVEL_CONFIG,
+  validateLevelConfig,
+  type LevelConfig,
+} from './content/levels.ts';
+import { NOOP_PROGRESSION_HOOKS, type ProgressionHooks } from './progression/contracts.ts';
 import { InputController } from './input.ts';
 import { ReplayEngine } from './replay.ts';
 import { ArenaRenderer, type RenderState } from './renderer.ts';
@@ -129,16 +135,32 @@ export class ParadoxSimulation {
   private nextMeteorId = 1;
   private rng: () => number = createSeededRng(1337);
   private audio?: SoundEngine;
+  public readonly level: LevelConfig;
+  private hooks: ProgressionHooks;
 
-  constructor(audio?: SoundEngine) {
+  constructor(
+    audio?: SoundEngine,
+    options?: { levelConfig?: LevelConfig; progressionHooks?: ProgressionHooks }
+  ) {
     this.audio = audio;
+    const candidate = options?.levelConfig ?? BASELINE_LEVEL_CONFIG;
+    const validation = validateLevelConfig(candidate);
+    if (!validation.ok) {
+      throw new Error(`Invalid LevelConfig "${candidate.id}": ${validation.errors.join('; ')}`);
+    }
+    this.level = candidate;
+    this.hooks = options?.progressionHooks ?? NOOP_PROGRESSION_HOOKS;
     this.player = this.createFreshPlayer();
+  }
+
+  public setProgressionHooks(hooks: ProgressionHooks): void {
+    this.hooks = hooks;
   }
 
   private getSpawnPoint(): Vec2 {
     return {
-      x: GAME_CONFIG.arenaWidth / 2,
-      y: GAME_CONFIG.arenaHeight / 2,
+      x: this.level.arena.width / 2,
+      y: this.level.arena.height / 2,
     };
   }
 
@@ -150,9 +172,9 @@ export class ParadoxSimulation {
       vx: 0,
       vy: 0,
       angle: -Math.PI / 2,
-      radius: GAME_CONFIG.playerRadius,
-      hp: GAME_CONFIG.playerMaxHp,
-      maxHp: GAME_CONFIG.playerMaxHp,
+      radius: this.level.player.radius,
+      hp: this.level.player.maxHp,
+      maxHp: this.level.player.maxHp,
       dashTicks: 0,
       dashCooldownTicks: 0,
       dashDirX: 0,
@@ -161,7 +183,7 @@ export class ParadoxSimulation {
       abilityCooldownTicks: 0,
       abilityCooldownMaxTicks: 1,
       invulnTicks: 0,
-      spawnShieldTicks: GAME_CONFIG.spawnShieldTicks,
+      spawnShieldTicks: this.level.player.spawnShieldTicks,
       hitFlashTicks: 0,
       ghostTicks: 0,
       reflectCooldownTicks: 0,
@@ -235,6 +257,7 @@ export class ParadoxSimulation {
 
     this.player = this.createFreshPlayer();
     this.beginTimeline(1, true);
+    this.hooks.onRunStarted?.({ levelId: this.level.id, seed: this.runSeed });
   }
 
   public selectAbility(abilityId: AbilityId): boolean {
@@ -284,9 +307,13 @@ export class ParadoxSimulation {
     this.currentArenaInset = 0;
     this.meteorSpawnTimer = 46;
 
-    // Select a random anomaly for every timeline after the first
-    if (!isFirst && !keepExistingAnomaly) {
-      this.activeAnomaly = pickRandomAnomaly(this.rng, this.previousAnomalyId);
+    // Select a random anomaly from the level pool once anomaliesStartAtTimeline is reached
+    if (timelineNumber >= this.level.timeline.anomaliesStartAtTimeline && !keepExistingAnomaly) {
+      this.activeAnomaly = pickRandomAnomaly(
+        this.rng,
+        this.previousAnomalyId,
+        this.level.pools.anomalies
+      );
       this.previousAnomalyId = this.activeAnomaly.id;
     } else if (isFirst) {
       this.activeAnomaly = null;
@@ -1300,7 +1327,7 @@ export class ParadoxSimulation {
   }
 
   private completeTimeline(): void {
-    if (this.shardsCollectedInTimeline < GAME_CONFIG.shardsPerTimeline) {
+    if (this.shardsCollectedInTimeline < this.level.timeline.shardsPerTimeline) {
       this.finishRun('missed_shards', false);
       return;
     }
@@ -1308,16 +1335,27 @@ export class ParadoxSimulation {
     const committed = this.replay.commitTimeline();
     saveLastLobbyRecording(committed);
     this.timelinesSurvived = this.timeline;
-    this.score += GAME_CONFIG.scorePerTimelineClear;
+    this.score += this.level.scoring.perTimelineClear;
+    this.hooks.onTimelineCleared?.({
+      levelId: this.level.id,
+      timeline: this.timeline,
+      activeAbilityId: this.activeAbilityId,
+      anomalyId: this.activeAnomaly?.id ?? null,
+    });
 
-    if (this.timeline >= GAME_CONFIG.totalTimelines) {
-      this.score += this.player.hp * GAME_CONFIG.scorePerVictoryHpBonus;
+    if (this.timeline >= this.level.timeline.totalTimelines) {
+      this.score += this.player.hp * this.level.scoring.perVictoryHpBonus;
       this.finishRun('survived', true);
       return;
     }
 
-    // Pause gameplay and present 3 random roguelike ability cards!
-    this.abilityChoices = pickRandomAbilityCards(3, this.rng, this.activeAbilityId !== null);
+    // Pause gameplay and present 3 random roguelike ability cards from the level pool!
+    this.abilityChoices = pickRandomAbilityCards(
+      3,
+      this.rng,
+      this.activeAbilityId !== null,
+      this.level.pools.abilities
+    );
     this.screen = 'ability_choice';
     this.audio?.playTimelineShift();
   }
@@ -1331,8 +1369,15 @@ export class ParadoxSimulation {
     if (victory) this.audio?.playVictory();
     else this.audio?.playGameOver();
 
-    const res = recordHighScore(this.getStats(), victory);
+    const stats = this.getStats();
+    const res = recordHighScore(stats, victory);
     this.newHighScore = res.isNewBest;
+    this.hooks.onRunEnded?.({
+      levelId: this.level.id,
+      victory,
+      reason,
+      stats,
+    });
   }
 
   public addShake(amount: number): void {

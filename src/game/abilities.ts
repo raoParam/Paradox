@@ -1,3 +1,4 @@
+import { createRegistry } from './content/registry.ts';
 import type { AbilityCardOption, AbilityId, OffensiveAbilityId } from './types.ts';
 
 export interface AbilityDefinition extends AbilityCardOption {
@@ -151,10 +152,15 @@ export const ABILITY_REGISTRY: Readonly<Record<AbilityId, AbilityDefinition>> = 
   },
 };
 
-export const ALL_ABILITY_IDS: readonly AbilityId[] = Object.keys(ABILITY_REGISTRY) as AbilityId[];
+export const abilityRegistry = createRegistry<AbilityId, AbilityDefinition>(
+  'abilities',
+  Object.values(ABILITY_REGISTRY)
+);
+
+export const ALL_ABILITY_IDS: readonly AbilityId[] = abilityRegistry.ids();
 
 export function getAbilityDefinition(id: AbilityId): AbilityDefinition {
-  return ABILITY_REGISTRY[id];
+  return abilityRegistry.get(id);
 }
 
 export function isOffensiveAbility(id: AbilityId): id is OffensiveAbilityId {
@@ -164,9 +170,10 @@ export function isOffensiveAbility(id: AbilityId): id is OffensiveAbilityId {
 export function pickRandomAbilityCards(
   count: number,
   rng: () => number,
-  hasActiveAbility: boolean
+  hasActiveAbility: boolean,
+  allowedPool?: readonly AbilityId[]
 ): AbilityCardOption[] {
-  const pool = [...ALL_ABILITY_IDS];
+  const pool = allowedPool && allowedPool.length > 0 ? [...allowedPool] : [...ALL_ABILITY_IDS];
   const picked: AbilityDefinition[] = [];
 
   while (picked.length < count && pool.length > 0) {
