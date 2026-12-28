@@ -139,6 +139,9 @@ export class ParadoxSimulation {
   private audio?: SoundEngine;
   public readonly level: LevelConfig;
   public readonly fracture = new FractureRuntime();
+  public secondaryAnomaly: AnomalyDefinition | null = null;
+  public timeDebtBonusTicks = 0;
+  public cursedCooldownTicks = 0;
   private hooks: ProgressionHooks;
 
   constructor(
@@ -165,7 +168,11 @@ export class ParadoxSimulation {
   }
 
   public get ticksPerTimeline(): number {
-    return Math.round(this.level.timeline.durationSec * this.level.timeline.ticksPerSecond);
+    return Math.round(this.level.timeline.durationSec * this.level.timeline.ticksPerSecond) + this.timeDebtBonusTicks;
+  }
+
+  public hasAnomaly(id: AnomalyId): boolean {
+    return this.activeAnomaly?.id === id || this.secondaryAnomaly?.id === id;
   }
 
   public get arenaBounds(): ArenaBounds {
@@ -297,6 +304,11 @@ export class ParadoxSimulation {
         this.player.reflectCooldownTicks = 0;
       }
     }
+    this.fracture.recordExhaustedAbility(
+      abilityId,
+      this.level.fracture,
+      this.level.pools.abilities
+    );
 
     this.abilityChoices = [];
     this.screen = 'playing';
@@ -425,29 +437,39 @@ export class ParadoxSimulation {
     }
 
     // Anomaly Collision secondary hazard & Paradox Boss on final timeline
-    this.fracture.pickSecondaryAnomaly(
+    this.timeDebtBonusTicks = 0;
+    const secId = this.fracture.pickSecondaryAnomaly(
       this.activeAnomaly?.id ?? null,
       this.level.pools.anomalies,
       this.level.fracture,
       this.rng
     );
+    this.secondaryAnomaly = secId ? getAnomalyDefinition(secId) : null;
     if (this.timeline === this.level.timeline.totalTimelines) {
       this.fracture.spawnBossIfNeeded(this.level.fracture, spawn.x, spawn.y);
     } else {
       this.fracture.boss = null;
     }
 
-    // Guarantee reachable shard placement even under Shrinking Arena or Black Hole!
+    // Glitch portals setup (also supports Anomaly Collision secondary anomaly)
+    if (!this.portalPair && this.hasAnomaly('glitch_portals')) {
+      const angle = this.rng() * Math.PI * 2;
+      const dist = 240;
+      const a = clampToArena(spawn.x + Math.cos(angle) * dist, spawn.y + Math.sin(angle) * dist, 36, 0, this.arenaBounds);
+      const b = clampToArena(spawn.x - Math.cos(angle) * dist, spawn.y - Math.sin(angle) * dist, 36, 0, this.arenaBounds);
+      this.portalPair = { a, b, radius: 28, cooldownTicks: 0 };
+    }
+
+    // Guarantee reachable shard placement even under Shrinking Arena, Black Hole, or Obstacles!
     const shardOptions = {
-      extraInset:
-        this.activeAnomaly?.id === 'shrinking_arena'
-          ? this.activeAnomaly.shrinkMaxInset ?? 108
-          : 0,
-      avoidCenterRadius:
-        this.activeAnomaly?.id === 'black_hole'
-          ? this.activeAnomaly.blackHoleAvoidCenterRadius ?? 145
-          : 0,
+      extraInset: this.hasAnomaly('shrinking_arena')
+        ? (this.activeAnomaly?.shrinkMaxInset ?? this.secondaryAnomaly?.shrinkMaxInset ?? 108)
+        : 0,
+      avoidCenterRadius: this.hasAnomaly('black_hole')
+        ? (this.activeAnomaly?.blackHoleAvoidCenterRadius ?? this.secondaryAnomaly?.blackHoleAvoidCenterRadius ?? 145)
+        : 0,
       bounds: this.arenaBounds,
+      obstacles: this.level.fracture?.obstacles,
     };
     const shardPositions = generateReachableShardPositions(
       this.level.timeline.shardsPerTimeline,
@@ -527,8 +549,8 @@ export class ParadoxSimulation {
     }
 
     // Shrinking arena wall inset advances smoothly over the timeline
-    if (this.activeAnomaly?.id === 'shrinking_arena') {
-      const maxInset = this.activeAnomaly.shrinkMaxInset ?? 108;
+    if (this.hasAnomaly('shrinking_arena')) {
+      const maxInset = this.activeAnomaly?.shrinkMaxInset ?? this.secondaryAnomaly?.shrinkMaxInset ?? 108;
       const progress = Math.min(1, this.tickInTimeline / (this.ticksPerTimeline * 0.92));
       this.currentArenaInset = maxInset * progress;
     } else {
@@ -541,6 +563,21 @@ export class ParadoxSimulation {
 
     // 3. Update player movement, dash, pulse, and active ability
     const { dashTriggered, attackTriggered, abilityEvent } = this.updatePlayer(input, dt);
+
+    // Enforce solid environmental obstacle collision for player
+    if (this.level.fracture?.obstacles?.length) {
+      const resolved = this.fracture.resolveObstacles(
+        this.player.x,
+        this.player.y,
+        this.player.radius,
+        this.level.fracture.obstacles
+      );
+      this.player.x = resolved.x;
+      this.player.y = resolved.y;
+    }
+
+    if (this.cursedCooldownTicks > 0) this.cursedCooldownTicks--;
+    if (this.fracture.cursedVulnerabilityTicks > 0) this.fracture.cursedVulnerabilityTicks--;
 
     // 4. Record exact player frame (sequential index ensures zero drift even during Time Freeze)
     const recordTick = this.replay.getActiveFrameCount();
@@ -572,10 +609,28 @@ export class ParadoxSimulation {
     this.updatePortals();
     this.updateMagneticShards(dt);
 
-    // 6. Clones and meteors pause cleanly while Time Freeze is active
+    // 6. Clones, Echo Fusion, Paradox Boss, and meteors pause cleanly while Time Freeze is active
     if (!isFrozen) {
       this.updateClones();
       this.updateMeteors();
+      const fusion = this.fracture.stepEchoFusion(this.level.fracture, this.clones);
+      if (fusion.firedAt) {
+        this.waves.push({
+          id: this.nextWaveId++,
+          owner: 'clone',
+          x: fusion.firedAt.x,
+          y: fusion.firedAt.y,
+          radius: 18,
+          maxRadius: 175,
+          ageTicks: 0,
+          durationTicks: 22,
+          hitIds: new Set<number>(),
+          suppressed: false,
+        });
+        this.spawnBurst(fusion.firedAt.x, fusion.firedAt.y, '#fb7185', 14, 210);
+        this.spawnFloatingText(fusion.firedAt.x, fusion.firedAt.y - 20, 'FUSION!', '#fb7185');
+      }
+      this.stepParadoxBoss();
       this.cloneTickInTimeline++;
     }
 
@@ -647,7 +702,7 @@ export class ParadoxSimulation {
     }
 
     const speedBoost = p.ghostTicks > 0 ? 1.12 : 1;
-    const isFrozenGround = this.activeAnomaly?.id === 'frozen_ground';
+    const isFrozenGround = this.hasAnomaly('frozen_ground');
 
     if (p.dashTicks > 0) {
       p.vx = p.dashDirX * this.level.player.dashSpeed;
@@ -673,15 +728,22 @@ export class ParadoxSimulation {
     // Black Hole anomaly pulls player gently inward (dash breaks free cleanly)
     let pullVx = 0;
     let pullVy = 0;
-    if (this.activeAnomaly?.id === 'black_hole' && p.dashTicks === 0 && p.ghostTicks === 0) {
+    if (this.hasAnomaly('black_hole') && p.dashTicks === 0 && p.ghostTicks === 0) {
       const center = this.getSpawnPoint();
       const dx = center.x - p.x;
       const dy = center.y - p.y;
       const d = Math.hypot(dx, dy);
-      const pullRadius = this.activeAnomaly.blackHolePullRadius ?? 290;
+      const pullRadius =
+        this.activeAnomaly?.blackHolePullRadius ??
+        this.secondaryAnomaly?.blackHolePullRadius ??
+        290;
       if (d > 14 && d < pullRadius) {
         const strength = 1 - d / pullRadius;
-        const speed = (this.activeAnomaly.blackHolePullSpeed ?? 118) * (0.45 + strength * 0.7);
+        const speed =
+          (this.activeAnomaly?.blackHolePullSpeed ??
+            this.secondaryAnomaly?.blackHolePullSpeed ??
+            118) *
+          (0.45 + strength * 0.7);
         pullVx = (dx / d) * speed;
         pullVy = (dy / d) * speed;
       }
@@ -1011,6 +1073,13 @@ export class ParadoxSimulation {
             this.stunClone(clone, this.level.echo.stunTicks);
           }
         }
+        const boss = this.fracture.boss;
+        if (boss && boss.active && !wave.hitIds.has(-999)) {
+          if (ringHitsCircle(wave.x, wave.y, wave.radius, boss.x, boss.y, boss.radius)) {
+            wave.hitIds.add(-999);
+            this.applyBossDamage(30);
+          }
+        }
       } else if (!wave.suppressed && !wave.hitIds.has(-1)) {
         if (
           ringHitsCircle(wave.x, wave.y, wave.radius, this.player.x, this.player.y, this.player.radius)
@@ -1320,19 +1389,35 @@ export class ParadoxSimulation {
       return;
     }
 
-    p.hp = Math.max(0, p.hp - amount);
+    const finalAmount =
+      this.fracture.cursedVulnerabilityTicks > 0
+        ? Math.round(amount * 1.5)
+        : amount;
+    p.hp = Math.max(0, p.hp - finalAmount);
     p.invulnTicks = this.level.player.hitInvulnTicks;
     p.hitFlashTicks = 10;
-    this.damageTaken += amount;
+    this.damageTaken += finalAmount;
     this.flashAlpha = 0.28;
     this.flashColor = '#ff2e55';
     this.hitstopTicks = 3;
     this.addShake(11);
     this.spawnBurst(p.x, p.y, '#ff2e55', 18, 250);
-    this.spawnFloatingText(p.x, p.y - 26, `-${amount}`, '#ff2e55');
+    this.spawnFloatingText(p.x, p.y - 26, `-${finalAmount}`, '#ff2e55');
     this.audio?.playPlayerHit();
 
     if (p.hp <= 0) {
+      const lc = this.fracture.tryActivateLastChance(
+        this.level.fracture,
+        this.level.timeline.ticksPerSecond
+      );
+      if (lc.activated) {
+        p.hp = Math.max(1, Math.min(p.maxHp, lc.restoreHp));
+        p.invulnTicks = 90;
+        this.flashColor = '#22d3ee';
+        this.flashAlpha = 0.35;
+        this.spawnFloatingText(p.x, p.y - 44, 'LAST CHANCE!', '#22d3ee');
+        return;
+      }
       this.finishRun('hp_depleted', false);
     }
   }
@@ -1392,9 +1477,137 @@ export class ParadoxSimulation {
     }
   }
 
+  public triggerTimeDebt(): boolean {
+    if (this.screen !== 'playing') return false;
+    const res = this.fracture.borrowTime(this.player.hp, this.level.fracture);
+    if (!res.ok) return false;
+    this.player.hp = Math.max(1, this.player.hp - res.hpCost);
+    this.damageTaken += res.hpCost;
+    this.timeDebtBonusTicks += Math.round(res.bonusSec * this.level.timeline.ticksPerSecond);
+    this.spawnFloatingText(this.player.x, this.player.y - 34, `+${res.bonusSec}S / -${res.hpCost} HP`, '#f59e0b');
+    this.audio?.playCardSelect();
+    return true;
+  }
+
+  public equipCursedAbility(id: import('./content/fracture.ts').CursedAbilityId): boolean {
+    const pool = this.level.fracture?.cursedPool;
+    if (!pool || !pool.includes(id)) return false;
+    const applied = this.fracture.applyCursedAbility(id, this.player.hp, this.player.maxHp);
+    this.player.maxHp = applied.maxHpAfter;
+    this.player.hp = applied.hpAfter;
+    this.cursedCooldownTicks = 0;
+    return true;
+  }
+
+  public triggerCursedAbility(): boolean {
+    if (this.screen !== 'playing' || !this.fracture.equippedCursed || this.cursedCooldownTicks > 0) {
+      return false;
+    }
+    const id = this.fracture.equippedCursed;
+    if (id === 'glass_mirror') return false; // passive
+    const applied = this.fracture.applyCursedAbility(id, this.player.hp, this.player.maxHp);
+    this.player.hp = applied.hpAfter;
+    this.player.maxHp = applied.maxHpAfter;
+    if (id === 'blood_surge') {
+      this.cursedCooldownTicks = 300;
+      this.waves.push({
+        id: this.nextWaveId++,
+        owner: 'player',
+        x: this.player.x,
+        y: this.player.y,
+        radius: 20,
+        maxRadius: 260,
+        ageTicks: 0,
+        durationTicks: 18,
+        hitIds: new Set<number>(),
+        suppressed: false,
+      });
+      this.spawnFloatingText(this.player.x, this.player.y - 32, 'BLOOD SURGE!', '#ef4444');
+      return true;
+    }
+    if (id === 'fragile_chronos') {
+      this.cursedCooldownTicks = 420;
+      this.timeFreezeTicks = Math.max(this.timeFreezeTicks, 240);
+      this.spawnFloatingText(this.player.x, this.player.y - 32, 'FRAGILE CHRONOS!', '#a855f7');
+      return true;
+    }
+    return false;
+  }
+
+  public applyBossDamage(amount: number): void {
+    const boss = this.fracture.boss;
+    if (!boss || !boss.active) return;
+    const res = this.fracture.damageBoss(amount);
+    this.score += 75;
+    this.spawnBurst(boss.x, boss.y, '#fb7185', 14, 240);
+    if (res.phaseChanged && !res.defeated) {
+      this.spawnFloatingText(boss.x, boss.y - 48, `PHASE ${res.phase}!`, '#e879f9');
+    }
+    if (res.defeated) {
+      this.score += 1000 + this.player.hp * this.level.scoring.perVictoryHpBonus;
+      this.timelinesSurvived = this.timeline;
+      this.finishRun('survived', true);
+    }
+  }
+
+  private stepParadoxBoss(): void {
+    const boss = this.fracture.boss;
+    if (!boss || !boss.active) return;
+    if (boss.hitFlashTicks > 0) boss.hitFlashTicks--;
+
+    const spawn = this.getSpawnPoint();
+    const orbitSpeed = 0.015 + boss.phase * 0.008;
+    const angle = this.totalTicksElapsed * orbitSpeed;
+    const radius = 190 - (boss.phase - 1) * 28;
+    boss.x = spawn.x + Math.cos(angle) * radius;
+    boss.y = spawn.y + Math.sin(angle * (boss.phase === 3 ? 2 : 1)) * (radius * 0.72);
+    boss.angle = Math.atan2(this.player.y - boss.y, this.player.x - boss.x);
+
+    if (circlesOverlap(boss.x, boss.y, boss.radius, this.player.x, this.player.y, this.player.radius)) {
+      this.handleIncomingHostileHit(this.level.echo.contactDamage);
+    }
+
+    boss.attackCooldownTicks--;
+    if (boss.attackCooldownTicks <= 0) {
+      boss.attackCooldownTicks = Math.max(55, 130 - boss.phase * 24);
+      const waveCount = boss.phase === 3 ? 2 : 1;
+      for (let i = 0; i < waveCount; i++) {
+        this.waves.push({
+          id: this.nextWaveId++,
+          owner: 'clone',
+          x: boss.x,
+          y: boss.y,
+          radius: 22,
+          maxRadius: 180 + boss.phase * 30,
+          ageTicks: 0,
+          durationTicks: 24,
+          hitIds: new Set<number>(),
+          suppressed: false,
+        });
+      }
+    }
+  }
+
   private completeTimeline(): void {
     if (this.shardsCollectedInTimeline < this.level.timeline.shardsPerTimeline) {
+      const lc = this.fracture.tryActivateLastChance(
+        this.level.fracture,
+        this.level.timeline.ticksPerSecond
+      );
+      if (lc.activated) {
+        this.player.hp = Math.max(this.player.hp, Math.min(this.player.maxHp, lc.restoreHp));
+        this.timeDebtBonusTicks += lc.durationTicks;
+        this.spawnFloatingText(this.player.x, this.player.y - 44, 'LAST CHANCE!', '#22d3ee');
+        return;
+      }
       this.finishRun('missed_shards', false);
+      return;
+    }
+
+    // Mandatory Paradox Boss defeat before claiming victory on boss levels
+    if (this.timeline >= this.level.timeline.totalTimelines && this.fracture.boss && this.fracture.boss.active) {
+      this.timeDebtBonusTicks += this.level.timeline.ticksPerSecond * 5;
+      this.spawnFloatingText(this.fracture.boss.x, this.fracture.boss.y - 52, 'DEFEAT THE BOSS!', '#ef4444');
       return;
     }
 
@@ -1408,6 +1621,12 @@ export class ParadoxSimulation {
       activeAbilityId: this.activeAbilityId,
       anomalyId: this.activeAnomaly?.id ?? null,
     });
+
+    if (this.level.fracture?.abilityExhaustion?.enabled) {
+      this.activeAbilityId = null;
+      this.passiveAbilities = [];
+      this.player.reflectReady = false;
+    }
 
     if (this.timeline >= this.level.timeline.totalTimelines) {
       this.score += this.player.hp * this.level.scoring.perVictoryHpBonus;
@@ -1739,6 +1958,12 @@ export class ParadoxEngine {
     this.accumulator = 0;
     this.sim.startNewRun();
     this.syncScreenAndHud(true);
+  }
+
+  public triggerTimeDebt(): boolean {
+    const ok = this.sim.triggerTimeDebt();
+    if (ok) this.syncScreenAndHud(true);
+    return ok;
   }
 
   public chooseAbility(abilityId: AbilityId): void {

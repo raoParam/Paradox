@@ -14,6 +14,11 @@ import { renderGuideMarkup, renderGuideSection, type GuideTabId } from './guide.
 import { renderCampaignMapInto } from './campaignMap.ts';
 import { renderProfileScreenInto } from './profileScreen.ts';
 import { renderStoreScreenInto } from './storeScreen.ts';
+import { getActiveSeasonalEvents } from '../game/content/events.ts';
+import {
+  generateDailyChallenge,
+  isDailyChallengeClaimed,
+} from '../game/content/dailyChallenge.ts';
 import {
   getAllCampaignLevelIds,
   getNextCampaignLevel,
@@ -340,6 +345,30 @@ export function createScreens(actions: ScreensActions): ScreensView {
                 ${UI_ICONS.settings(15)}<span>CONFIG</span>
               </button>
             </nav>
+
+            ${(() => {
+              const activeEv = getActiveSeasonalEvents()[0] ?? null;
+              const daily = generateDailyChallenge();
+              const dailyDone = isDailyChallengeClaimed(daily.dateKey);
+              return `
+                <div class="lobby-cards-strip">
+                  <button class="lobby-mini-card" type="button" data-action="daily-challenge" style="--mc-accent:#fbbf24">
+                    <span>DAILY · ${escapeHtml(daily.dateKey.slice(5))}</span>
+                    <strong>${escapeHtml(daily.title)}</strong>
+                    <small>${dailyDone ? 'COMPLETED' : `+${daily.rewardChronons} CR · +${daily.rewardXp} XP`}</small>
+                  </button>
+                  ${
+                    activeEv
+                      ? `<button class="lobby-mini-card" type="button" data-action="seasonal-event" style="--mc-accent:${activeEv.accent}">
+                          <span>EVENT · LIVE</span>
+                          <strong>${escapeHtml(activeEv.name)}</strong>
+                          <small>${escapeHtml(activeEv.featuredAnomalyId.replace('_', ' ').toUpperCase())}</small>
+                        </button>`
+                      : ''
+                  }
+                </div>
+              `;
+            })()}
           </div>
         </div>
 
@@ -380,6 +409,13 @@ export function createScreens(actions: ScreensActions): ScreensView {
       overlay.querySelector('[data-rotation-hint]')?.remove();
     });
     overlay.querySelector('[data-action="play"]')?.addEventListener('click', actions.onPlay);
+    overlay.querySelector('[data-action="daily-challenge"]')?.addEventListener('click', () => {
+      actions.onStartLevel(generateDailyChallenge().levelConfig);
+    });
+    overlay.querySelector('[data-action="seasonal-event"]')?.addEventListener('click', () => {
+      const ev = getActiveSeasonalEvents()[0];
+      if (ev) actions.onStartLevel(ev.levelConfig);
+    });
     overlay.querySelector('[data-action="campaign"]')?.addEventListener('click', () => {
       currentModal = 'campaign';
       swapView(renderCampaignMap);

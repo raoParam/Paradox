@@ -125,6 +125,7 @@ export interface ShardPlacementOptions {
   extraInset?: number;
   avoidCenterRadius?: number;
   bounds?: ArenaBounds;
+  obstacles?: readonly { x: number; y: number; radius: number }[];
 }
 
 export function generateReachableShardPositions(
@@ -135,6 +136,13 @@ export function generateReachableShardPositions(
   options: ShardPlacementOptions = {}
 ): Vec2[] {
   const bounds = options.bounds ?? DEFAULT_ARENA_BOUNDS;
+  const obstacles = options.obstacles ?? [];
+  const isClearOfObstacles = (x: number, y: number, pad = 26): boolean => {
+    for (const obs of obstacles) {
+      if (distance(x, y, obs.x, obs.y) < obs.radius + pad) return false;
+    }
+    return true;
+  };
   const rng = createSeededRng((seed ^ (timeline * 2654435761)) >>> 0);
   const extraInset = Math.max(0, options.extraInset ?? 0);
   const avoidCenterRadius = Math.max(0, options.avoidCenterRadius ?? 0);
@@ -157,12 +165,13 @@ export function generateReachableShardPositions(
 
   for (let i = 0; i < count; i++) {
     let placed = false;
-    for (let attempt = 0; attempt < 80; attempt++) {
+    for (let attempt = 0; attempt < 100; attempt++) {
       const candidate: Vec2 = {
         x: padX + rng() * Math.max(10, maxX - padX),
         y: padY + rng() * Math.max(10, maxY - padY),
       };
       if (distance(candidate.x, candidate.y, spawn.x, spawn.y) < minDistFromSpawn) continue;
+      if (!isClearOfObstacles(candidate.x, candidate.y)) continue;
       if (positions.some((p) => distance(candidate.x, candidate.y, p.x, p.y) < minDistBetweenShards)) {
         continue;
       }
@@ -172,11 +181,22 @@ export function generateReachableShardPositions(
     }
 
     if (!placed) {
-      const angle = baseAngle + (i * Math.PI * 2) / Math.max(1, count);
-      positions.push({
-        x: clamp(spawn.x + Math.cos(angle) * ringRadius, padX, maxX),
-        y: clamp(spawn.y + Math.sin(angle) * ringRadius, padY, maxY),
-      });
+      let fallback: Vec2 = {
+        x: clamp(spawn.x + Math.cos(baseAngle + (i * Math.PI * 2) / Math.max(1, count)) * ringRadius, padX, maxX),
+        y: clamp(spawn.y + Math.sin(baseAngle + (i * Math.PI * 2) / Math.max(1, count)) * ringRadius, padY, maxY),
+      };
+      for (let step = 0; step < 24; step++) {
+        const angle = baseAngle + (i * Math.PI * 2) / Math.max(1, count) + step * (Math.PI / 12);
+        const raw = {
+          x: clamp(spawn.x + Math.cos(angle) * ringRadius, padX, maxX),
+          y: clamp(spawn.y + Math.sin(angle) * ringRadius, padY, maxY),
+        };
+        if (isClearOfObstacles(raw.x, raw.y)) {
+          fallback = raw;
+          break;
+        }
+      }
+      positions.push(fallback);
     }
   }
 

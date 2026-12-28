@@ -42,6 +42,7 @@ export type OtaStatusKind =
   | 'web_pwa'
   | 'idle'
   | 'checking'
+  | 'update_available'
   | 'up_to_date'
   | 'downloading'
   | 'ready_on_restart'
@@ -52,6 +53,28 @@ export type OtaStatusKind =
   | 'blocked'
   | 'rolled_back'
   | 'error';
+
+export const VERIFIED_RELEASES_PREFIX = 'https://github.com/raoParam/Paradox/releases';
+
+export function isVerifiedReleasesUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return (
+      u.protocol === 'https:' &&
+      u.hostname === 'github.com' &&
+      u.pathname.startsWith('/raoParam/Paradox/releases')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function formatDownloadSize(sizeBytes?: number): string {
+  if (!sizeBytes || !Number.isFinite(sizeBytes) || sizeBytes <= 0) return 'Unknown size';
+  if (sizeBytes < 1024) return `${Math.round(sizeBytes)} B`;
+  if (sizeBytes < 1024 * 1024) return `${(sizeBytes / 1024).toFixed(1)} KB`;
+  return `${(sizeBytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export interface OtaStatusSnapshot {
   isNative: boolean;
@@ -65,6 +88,8 @@ export interface OtaStatusSnapshot {
   kind: OtaStatusKind;
   message: string;
   lastCheckedAt: string | null;
+  availableUpdate?: OtaManifest | null;
+  nativeUpdateUrl?: string | null;
 }
 
 export interface OtaReadyResult {
