@@ -1,7 +1,7 @@
 {
-  "version": "1.1.1",
+  "version": "1.1.2",
   "channel": "production",
   "minNativeVersionCode": 1,
-  "releaseNotes": "PARADOX v1.1.1 — Landscape UI Overhaul: Redesigned 3-zone game lobby, selectable player profile avatars, connected staircase campaign path with chapter gating, Collection Loadout Vault, optional Daily & Live Event mode cards, portrait auto-pause safety, and polished dark arcade controls across landscape phones, tablets, and desktops.",
+  "releaseNotes": "PARADOX v1.1.2 — UI Polish: Crisp framed Store previews, compact Collection Loadout Vault sidebar, player-first Guide handbook, continuous horizontally scrollable Campaign journey with chapter transition gate and level detail dialog, and subtle lobby signature.",
   "githubReleasesUrl": "https://github.com/raoParam/Paradox/releases"
 }

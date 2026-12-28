@@ -8,6 +8,7 @@ import {
 import { getFractureMechanicLabels } from '../game/content/fracture.ts';
 import { BASELINE_LEVEL_CONFIG, type LevelConfig } from '../game/content/levels.ts';
 import { loadCampaignSnapshot, type CampaignSnapshot } from '../game/progression/campaign.ts';
+import { REWARD_CONFIG, getFirstClearReward } from '../game/progression/rewardsConfig.ts';
 import { UI_ICONS } from './icons.ts';
 
 function escapeHtml(str: string): string {
@@ -42,90 +43,236 @@ function isChapterUnlocked(chapterIndex: number, snap: CampaignSnapshot): boolea
   return prevLevels.length > 0 && prevLevels.every((l) => snap.completedLevelIds.includes(l.id));
 }
 
-/** Coordinates in normalized 0..1000 x 0..320 SVG space for a connected 10-node ascending staircase path. */
-function getStaircaseCoord(idx: number, total: number): { x: number; y: number } {
-  const count = Math.max(1, total);
-  const cols = Math.min(5, count);
-  const row = Math.floor(idx / cols);
-  const colRaw = idx % cols;
-  // Serpentine second row so stage 05 connects directly down to 06 -> 07 -> 08 -> 09 -> 10
-  const col = row % 2 === 1 ? cols - 1 - colRaw : colRaw;
-  const xStep = cols > 1 ? 820 / (cols - 1) : 0;
-  const x = cols > 1 ? 90 + col * xStep : 500;
-  // Gentle staircase rise across each row
-  const yBase = row === 0 ? 112 : 236;
-  const yWave = row === 0 ? (colRaw % 2 === 0 ? -18 : 16) : (colRaw % 2 === 0 ? -14 : 18);
-  return { x, y: yBase + yWave };
+interface PositionedNode {
+  level: LevelConfig;
+  chapterIndex: number;
+  globalIndex: number;
+  displayNum: string;
+  x: number;
+  y: number;
+  isBoss: boolean;
 }
 
-function renderLevelPreview(level: LevelConfig, snap: CampaignSnapshot): string {
+interface ChapterGate {
+  chapterIndex: number;
+  chapterOrder: number;
+  chapterName: string;
+  unlocked: boolean;
+  x: number;
+  y: number;
+}
+
+interface ChapterBanner {
+  chapterIndex: number;
+  chapterOrder: number;
+  chapterName: string;
+  unlocked: boolean;
+  cleared: number;
+  total: number;
+  xStart: number;
+  xEnd: number;
+}
+
+const TRACK_HEIGHT = 264;
+const NODE_STEP_X = 114;
+const GATE_GAP_X = 152;
+const START_PAD_X = 108;
+const END_PAD_X = 112;
+
+/** Continuous horizontal wave coordinates across all chapters with a transition gate between chapters. */
+function buildJourneyLayout(snap: CampaignSnapshot): {
+  nodes: PositionedNode[];
+  gates: ChapterGate[];
+  banners: ChapterBanner[];
+  totalWidth: number;
+} {
+  const nodes: PositionedNode[] = [];
+  const gates: ChapterGate[] = [];
+  const banners: ChapterBanner[] = [];
+
+  let cursorX = START_PAD_X;
+  let globalIdx = 0;
+
+  campaignChapters.forEach((chapter, chIdx) => {
+    const lvls = getChapterLevels(chapter.id);
+    if (lvls.length === 0) return;
+
+    if (chIdx > 0) {
+      const gateX = cursorX + GATE_GAP_X * 0.5 - NODE_STEP_X * 0.5;
+      gates.push({
+        chapterIndex: chIdx,
+        chapterOrder: chapter.order,
+        chapterName: chapter.name,
+        unlocked: isChapterUnlocked(chIdx, snap),
+        x: gateX,
+        y: TRACK_HEIGHT * 0.52,
+      });
+      cursorX += GATE_GAP_X;
+    }
+
+    const xStart = cursorX;
+    const wavePattern = [0.58, 0.42, 0.36, 0.50, 0.61, 0.44, 0.35, 0.49, 0.60, 0.43];
+
+    lvls.forEach((lvl, i) => {
+      const x = cursorX;
+      const waveRatio = wavePattern[i % wavePattern.length];
+      const y = Math.round(TRACK_HEIGHT * waveRatio);
+      const isBoss = Boolean(lvl.fracture?.paradoxBoss);
+      const num = String(lvl.order ?? globalIdx + 1).padStart(2, '0');
+      nodes.push({
+        level: lvl,
+        chapterIndex: chIdx,
+        globalIndex: globalIdx,
+        displayNum: num,
+        x,
+        y,
+        isBoss,
+      });
+      globalIdx += 1;
+      if (i < lvls.length - 1) {
+        cursorX += NODE_STEP_X;
+      }
+    });
+
+    const cleared = lvls.filter((l) => snap.completedLevelIds.includes(l.id)).length;
+    banners.push({
+      chapterIndex: chIdx,
+      chapterOrder: chapter.order,
+      chapterName: chapter.name,
+      unlocked: isChapterUnlocked(chIdx, snap),
+      cleared,
+      total: lvls.length,
+      xStart: xStart - 34,
+      xEnd: cursorX + 34,
+    });
+
+    cursorX += NODE_STEP_X;
+  });
+
+  return {
+    nodes,
+    gates,
+    banners,
+    totalWidth: cursorX - NODE_STEP_X + END_PAD_X,
+  };
+}
+
+/** Build a smooth cubic bezier SVG segment between two nodes. */
+function buildBezierSegment(a: { x: number; y: number }, b: { x: number; y: number }): string {
+  const dx = b.x - a.x;
+  const cx1 = a.x + dx * 0.46;
+  const cx2 = b.x - dx * 0.46;
+  return `M ${a.x} ${a.y} C ${cx1} ${a.y}, ${cx2} ${b.y}, ${b.x} ${b.y}`;
+}
+
+function renderLevelDialog(level: LevelConfig, snap: CampaignSnapshot): string {
   const unlocked = snap.unlockedLevelIds.includes(level.id);
   const completed = snap.completedLevelIds.includes(level.id);
   const rec = snap.levelRecords[level.id];
   const orderStr = String(level.order ?? 1).padStart(2, '0');
-  const hazardLabel =
+  const ch = getChapterForLevel(level.id);
+  const isBoss = Boolean(level.fracture?.paradoxBoss);
+
+  const hazardNames =
     level.pools.anomalies.length === 0
-      ? 'NONE'
+      ? 'None'
       : level.pools.anomalies.length >= Object.keys(ANOMALY_REGISTRY).length
-        ? 'RANDOM HAZARD'
+        ? 'Rotating Hazards'
         : level.pools.anomalies.map((id) => ANOMALY_REGISTRY[id].name).join(' · ');
+
   const fractureLabels = getFractureMechanicLabels(level.fracture);
+  const nextFirstClearCr = getFirstClearReward((rec?.attempts ?? 0) + 1);
+  const bestStars = rec?.bestStars ?? 0;
+
+  const rewardItems: string[] = [];
+  if (!completed) {
+    rewardItems.push(`<span class="cmp-rew-pill gold">FIRST CLEAR +${nextFirstClearCr} CR</span>`);
+  }
+  if (bestStars < 2) {
+    rewardItems.push(`<span class="cmp-rew-pill">2★ +${REWARD_CONFIG.starUpgradeBonus[2]} CR</span>`);
+  }
+  if (bestStars < 3) {
+    rewardItems.push(`<span class="cmp-rew-pill">3★ +${REWARD_CONFIG.starUpgradeBonus[3]} CR</span>`);
+  }
+  if (completed && bestStars >= 3) {
+    rewardItems.push(`<span class="cmp-rew-pill done">ALL REWARDS CLAIMED</span>`);
+  }
 
   return `
-    <div class="cmp-preview cmp-preview-v2" style="--lvl-accent:${level.arena.theme.player};--lvl-wall:${level.arena.theme.wall};--lvl-shard:${level.arena.theme.shard}">
-      <div class="cmp-preview-top">
-        <span class="cmp-preview-code">STAGE ${orderStr}</span>
-        <div class="cmp-preview-top-right">
-          <span class="cmp-stars-inline" aria-label="${rec?.bestStars ?? 0} of 3 stars">${renderStars(rec?.bestStars ?? 0)}</span>
-          <span class="cmp-state-badge ${completed ? 'done' : unlocked ? 'open' : 'locked'}">
-            ${completed ? 'CLEARED' : unlocked ? 'READY' : 'LOCKED'}
-          </span>
+    <div class="cmp-modal-backdrop" data-cmp-modal-backdrop>
+      <div
+        class="cmp-modal-card${isBoss ? ' is-boss' : ''}${unlocked ? '' : ' is-locked'}"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cmp-modal-title"
+        style="--lvl-accent:${level.arena.theme.player};--lvl-wall:${level.arena.theme.wall};--lvl-shard:${level.arena.theme.shard}"
+      >
+        <div class="cmp-modal-head">
+          <div class="cmp-modal-kicker">
+            <span class="cmp-preview-code">${isBoss ? 'BOSS · ' : ''}STAGE ${orderStr}</span>
+            ${ch ? `<span class="cmp-modal-ch">CH ${String(ch.order).padStart(2, '0')} · ${escapeHtml(ch.name.toUpperCase())}</span>` : ''}
+          </div>
+          <button type="button" class="cmp-modal-x" data-cmp-cancel aria-label="Close">×</button>
         </div>
-      </div>
 
-      <div class="cmp-preview-title-row">
-        <h3 class="cmp-preview-title">${escapeHtml(level.name)}</h3>
-        <div class="cmp-pips" aria-label="Difficulty ${level.difficulty ?? 1} of 5">
-          ${renderDifficultyPips(level.difficulty ?? 1)}
+        <div class="cmp-modal-title-row">
+          <div>
+            <h3 id="cmp-modal-title" class="cmp-modal-title">${escapeHtml(level.name)}</h3>
+            <p class="cmp-modal-sub">${escapeHtml(level.subtitle)}</p>
+          </div>
+          <div class="cmp-modal-badges">
+            <span class="cmp-stars-inline" aria-label="${bestStars} of 3 stars">${renderStars(bestStars)}</span>
+            <span class="cmp-state-badge ${completed ? 'done' : unlocked ? 'open' : 'locked'}">
+              ${completed ? 'CLEARED' : unlocked ? 'READY' : 'LOCKED'}
+            </span>
+          </div>
         </div>
-      </div>
-      <p class="cmp-preview-sub">${escapeHtml(level.subtitle)}</p>
 
-      <div class="cmp-stats-grid">
-        <div><span>TIMELINES</span><strong>${level.timeline.totalTimelines} × ${level.timeline.durationSec}s</strong></div>
-        <div><span>OBJECTIVE</span><strong>${level.timeline.shardsPerTimeline} SHARDS</strong></div>
-        <div><span>HP</span><strong>${level.player.maxHp}</strong></div>
-        <div><span>HAZARD</span><strong>${escapeHtml(hazardLabel.split(' · ')[0])}</strong></div>
-      </div>
+        <div class="cmp-modal-meta-row">
+          <div class="cmp-pips" aria-label="Difficulty ${level.difficulty ?? 1} of 5">
+            <span class="cmp-diff-lbl">DIFFICULTY</span>
+            ${renderDifficultyPips(level.difficulty ?? 1)}
+          </div>
+          ${
+            rec && rec.attempts > 0
+              ? `<span class="cmp-modal-best">BEST <strong>${rec.bestScore.toLocaleString()}</strong>${rec.bestTimeSec !== null ? ` · ${rec.bestTimeSec.toFixed(1)}s` : ''}</span>`
+              : ''
+          }
+        </div>
 
-      ${
-        fractureLabels.length > 0
-          ? `<div class="cmp-mechanic-chips">
-              ${fractureLabels.map((m) => `<span class="cmp-mech-chip">${escapeHtml(m)}</span>`).join('')}
-            </div>`
-          : ''
-      }
+        <div class="cmp-stats-grid cmp-modal-stats">
+          <div><span>TIMELINES</span><strong>${level.timeline.totalTimelines} × ${level.timeline.durationSec}s</strong></div>
+          <div><span>OBJECTIVE</span><strong>${level.timeline.shardsPerTimeline} Shards</strong></div>
+          <div><span>SHIP HP</span><strong>${level.player.maxHp} HP</strong></div>
+          <div><span>HAZARDS</span><strong>${escapeHtml(hazardNames)}</strong></div>
+        </div>
 
-      ${
-        rec && rec.attempts > 0
-          ? `<div class="cmp-record-strip">
-              <span>BEST <strong>${rec.bestScore}</strong></span>
-              ${rec.bestTimeSec !== null ? `<span>TIME <strong>${rec.bestTimeSec.toFixed(1)}s</strong></span>` : ''}
-            </div>`
-          : `<div class="cmp-record-strip empty"><span>FIRST CLEAR <strong>+150 CR</strong></span></div>`
-      }
-
-      <div class="cmp-preview-actions">
         ${
-          unlocked
-            ? `<button class="arcade-play compact cmp-launch-btn" type="button" data-cmp-play="${escapeHtml(level.id)}">
-                <span class="arcade-play-glow" aria-hidden="true"></span>
-                <span class="arcade-play-core">${UI_ICONS.play(13)}<span>${completed ? 'REPLAY' : 'START STAGE'}</span></span>
-              </button>`
-            : `<button class="blade-cta cmp-locked-btn" type="button" disabled>
-                LOCKED · CLEAR STAGE ${String(Math.max(1, (level.order ?? 2) - 1)).padStart(2, '0')}
-              </button>`
+          fractureLabels.length > 0
+            ? `<div class="cmp-mechanic-chips">
+                ${fractureLabels.map((m) => `<span class="cmp-mech-chip">${escapeHtml(m)}</span>`).join('')}
+              </div>`
+            : ''
         }
+
+        <div class="cmp-modal-rewards">
+          <span class="cmp-rew-label">REWARDS</span>
+          <div class="cmp-rew-list">${rewardItems.join('')}</div>
+        </div>
+
+        <div class="cmp-modal-actions">
+          <button class="cmp-modal-cancel-btn" type="button" data-cmp-cancel>CANCEL</button>
+          ${
+            unlocked
+              ? `<button class="arcade-play compact cmp-modal-play-btn" type="button" data-cmp-play="${escapeHtml(level.id)}">
+                  <span class="arcade-play-glow" aria-hidden="true"></span>
+                  <span class="arcade-play-core">${UI_ICONS.play(14)}<span>${completed ? 'PLAY AGAIN' : 'PLAY'}</span></span>
+                </button>`
+              : `<button class="cmp-locked-btn" type="button" disabled>
+                  LOCKED · CLEAR STAGE ${String(Math.max(1, (level.order ?? 2) - 1)).padStart(2, '0')}
+                </button>`
+          }
+        </div>
       </div>
     </div>
   `;
@@ -142,155 +289,201 @@ export function renderCampaignMapInto(
   initialSelectedId: string | undefined,
   callbacks: CampaignMapCallbacks
 ): void {
-  const chapters = campaignChapters;
   const snap = loadCampaignSnapshot();
+  const layout = buildJourneyLayout(snap);
 
-  const initialChapter =
-    (initialSelectedId ? getChapterForLevel(initialSelectedId) : null) ?? chapters[0];
-  let activeChapterId = initialChapter.id;
+  // Focus node to auto-scroll to on open (does not force modal open unless user taps a node)
+  const focusNode =
+    (initialSelectedId ? layout.nodes.find((n) => n.level.id === initialSelectedId) : null) ??
+    layout.nodes.find(
+      (n) =>
+        snap.unlockedLevelIds.includes(n.level.id) &&
+        !snap.completedLevelIds.includes(n.level.id)
+    ) ??
+    layout.nodes[0];
 
-  const pickDefaultLevel = (chapterId: string): string => {
-    const lvls = getChapterLevels(chapterId);
-    const nextOpen = lvls.find(
-      (l) => snap.unlockedLevelIds.includes(l.id) && !snap.completedLevelIds.includes(l.id)
-    );
-    return nextOpen?.id ?? lvls[0]?.id ?? BASELINE_LEVEL_CONFIG.id;
-  };
-
-  let selectedId =
-    initialSelectedId &&
-    allLevelsRegistry.has(initialSelectedId) &&
-    getChapterForLevel(initialSelectedId)?.id === activeChapterId
-      ? initialSelectedId
-      : pickDefaultLevel(activeChapterId);
+  let modalLevelId: string | null = null;
+  let savedScrollLeft: number | null = null;
 
   const draw = () => {
-    const chIdx = Math.max(0, chapters.findIndex((c) => c.id === activeChapterId));
-    const chapter = chapters[chIdx] ?? chapters[0];
-    const chUnlocked = isChapterUnlocked(chIdx, snap);
-    const levels = getChapterLevels(chapter.id);
-    const selectedLevel = allLevelsRegistry.tryGet(selectedId) ?? levels[0] ?? BASELINE_LEVEL_CONFIG;
-    const clearedCount = levels.filter((l) => snap.completedLevelIds.includes(l.id)).length;
-    const chapterStars = levels.reduce((acc, l) => acc + (snap.levelRecords[l.id]?.bestStars ?? 0), 0);
-    const maxChapterStars = levels.length * 3;
-    const progressPct = Math.round((clearedCount / Math.max(1, levels.length)) * 100);
+    const totalLevels = layout.nodes.length;
+    const clearedTotal = layout.nodes.filter((n) =>
+      snap.completedLevelIds.includes(n.level.id)
+    ).length;
+    const totalStars = layout.nodes.reduce(
+      (acc, n) => acc + (snap.levelRecords[n.level.id]?.bestStars ?? 0),
+      0
+    );
+    const maxStars = totalLevels * 3;
+    const progressPct = Math.round((clearedTotal / Math.max(1, totalLevels)) * 100);
 
-    const coords = levels.map((_, i) => getStaircaseCoord(i, levels.length));
-    const pathSegmentsHtml = levels
+    const pathSegmentsHtml = layout.nodes
       .slice(0, -1)
-      .map((lvl, i) => {
-        const a = coords[i];
-        const b = coords[i + 1];
-        const nextLvl = levels[i + 1];
-        const cleared = snap.completedLevelIds.includes(lvl.id);
-        const unlocked = snap.unlockedLevelIds.includes(nextLvl.id);
-        const cls = cleared ? 'done' : unlocked ? 'open' : 'locked';
-        return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" class="cmp-rail-seg ${cls}" />`;
+      .map((node, i) => {
+        const next = layout.nodes[i + 1];
+        const cleared = snap.completedLevelIds.includes(node.level.id);
+        const nextUnlocked = snap.unlockedLevelIds.includes(next.level.id);
+        const isCrossChapter = node.chapterIndex !== next.chapterIndex;
+        const cls = cleared ? 'done' : nextUnlocked ? 'open' : 'locked';
+        const d = buildBezierSegment(node, next);
+        return `
+          <path d="${d}" class="cmp-path-glow ${cls}${isCrossChapter ? ' cross-ch' : ''}" />
+          <path d="${d}" class="cmp-path-line ${cls}${isCrossChapter ? ' cross-ch' : ''}" />
+        `;
       })
       .join('');
 
+    const bannersHtml = layout.banners
+      .map(
+        (b) => `
+          <div class="cmp-ch-banner${b.unlocked ? '' : ' locked'}${b.chapterIndex > 0 ? ' ch-fracture' : ''}" style="left:${b.xStart}px;width:${Math.max(180, b.xEnd - b.xStart)}px">
+            <span class="cmp-ch-pill">CHAPTER ${String(b.chapterOrder).padStart(2, '0')}</span>
+            <strong>${escapeHtml(b.chapterName.toUpperCase())}</strong>
+            <span class="cmp-ch-count">${b.unlocked ? `${b.cleared}/${b.total}` : 'LOCKED'}</span>
+          </div>
+        `
+      )
+      .join('');
+
+    const gatesHtml = layout.gates
+      .map(
+        (g) => `
+          <div class="cmp-chapter-gate${g.unlocked ? ' unlocked' : ' locked'}" style="left:${g.x}px;top:0;height:100%" aria-hidden="true">
+            <div class="cmp-gate-line"></div>
+            <div class="cmp-gate-badge">
+              <span class="cmp-gate-ico">${g.unlocked ? '✦' : '🔒'}</span>
+              <span class="cmp-gate-tag">CH ${String(g.chapterOrder).padStart(2, '0')}</span>
+              <strong>${escapeHtml(g.chapterName.toUpperCase())}</strong>
+            </div>
+          </div>
+        `
+      )
+      .join('');
+
+    const nodesHtml = layout.nodes
+      .map((n) => {
+        const unlocked = snap.unlockedLevelIds.includes(n.level.id);
+        const completed = snap.completedLevelIds.includes(n.level.id);
+        const isCurrent = unlocked && !completed;
+        const rec = snap.levelRecords[n.level.id];
+        const stars = rec?.bestStars ?? 0;
+        const chClass = n.chapterIndex > 0 ? ' ch-fracture' : '';
+        return `
+          <button
+            type="button"
+            class="cmp-j-node ${completed ? 'completed' : unlocked ? 'unlocked' : 'locked'}${isCurrent ? ' current' : ''}${n.isBoss ? ' boss' : ''}${chClass}"
+            style="left:${n.x}px;top:${n.y}px;--node-accent:${n.level.arena.theme.player}"
+            data-cmp-node="${escapeHtml(n.level.id)}"
+            aria-label="Stage ${n.displayNum} ${escapeHtml(n.level.name)}${completed ? ', cleared' : unlocked ? ', ready' : ', locked'}"
+          >
+            ${isCurrent ? '<span class="cmp-node-beacon" aria-hidden="true"></span>' : ''}
+            ${n.isBoss ? '<span class="cmp-boss-crown" aria-hidden="true">♛</span>' : ''}
+            <span class="cmp-j-num">${n.displayNum}</span>
+            <span class="cmp-j-stars">${completed ? renderStars(stars) : unlocked ? '<span class="cmp-j-ready">PLAY</span>' : '<span class="cmp-j-lock">🔒</span>'}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    const modalLevel = modalLevelId ? allLevelsRegistry.tryGet(modalLevelId) ?? null : null;
+
     container.innerHTML = `
-      <div class="modal-sheet modal-sheet-wide cmp-sheet cmp-v2">
+      <div class="modal-sheet modal-sheet-wide cmp-sheet cmp-journey-sheet">
         <div class="sheet-head">
           <div class="cmp-title-wrap">
-            <span class="eyebrow">CAMPAIGN · CH ${String(chapter.order).padStart(2, '0')}</span>
-            <h2 class="sheet-title">${chUnlocked ? escapeHtml(chapter.name.toUpperCase()) : 'LOCKED CHAPTER'}</h2>
+            <span class="eyebrow">JOURNEY</span>
+            <h2 class="sheet-title">CAMPAIGN</h2>
           </div>
           <div class="cmp-head-actions">
+            <div class="cmp-progress-pill">
+              <span class="t-am">★ ${totalStars}/${maxStars}</span>
+              <strong>${clearedTotal}/${totalLevels}</strong>
+              <div class="cmp-mini-track"><div class="cmp-mini-fill" style="width:${progressPct}%"></div></div>
+            </div>
             <button class="sheet-action-btn" type="button" data-cmp-classic>${UI_ICONS.bolt(13)}<span>CLASSIC</span></button>
             <button class="sheet-close" type="button" data-cmp-back>${UI_ICONS.back(13)}<span>LOBBY</span></button>
           </div>
         </div>
 
-        <div class="cmp-top-bar">
-          <div class="cmp-chapter-tabs" role="tablist">
-            ${chapters
-              .map((ch, idx) => {
-                const open = isChapterUnlocked(idx, snap);
-                return `<button type="button" role="tab" class="cmp-ch-tab${ch.id === chapter.id ? ' active' : ''}${open ? '' : ' locked'}" data-cmp-ch="${escapeHtml(ch.id)}">
-                  ${open ? `CH ${String(ch.order).padStart(2, '0')} · ${escapeHtml(ch.name.toUpperCase())}` : `🔒 CH ${String(ch.order).padStart(2, '0')} · LOCKED`}
-                </button>`;
-              })
-              .join('')}
+        <div class="cmp-journey-wrap">
+          <button type="button" class="cmp-scroll-btn left" data-cmp-scroll="-1" aria-label="Scroll left">‹</button>
+          <div class="cmp-journey-scroller" data-cmp-scroller tabindex="0" aria-label="Campaign Level Path">
+            <div class="cmp-journey-canvas" style="width:${layout.totalWidth}px;height:${TRACK_HEIGHT}px">
+              <div class="cmp-horizon-stars" aria-hidden="true"></div>
+              ${bannersHtml}
+              <svg class="cmp-journey-svg" viewBox="0 0 ${layout.totalWidth} ${TRACK_HEIGHT}" width="${layout.totalWidth}" height="${TRACK_HEIGHT}" aria-hidden="true">
+                ${pathSegmentsHtml}
+              </svg>
+              ${gatesHtml}
+              ${nodesHtml}
+            </div>
           </div>
-          ${
-            chUnlocked
-              ? `<div class="cmp-progress-pill">
-                  <span class="t-am">★ ${chapterStars}/${maxChapterStars}</span>
-                  <strong>${clearedCount}/${levels.length}</strong>
-                  <div class="cmp-mini-track"><div class="cmp-mini-fill" style="width:${progressPct}%"></div></div>
-                </div>`
-              : ''
-          }
+          <button type="button" class="cmp-scroll-btn right" data-cmp-scroll="1" aria-label="Scroll right">›</button>
         </div>
 
-        ${
-          chUnlocked
-            ? `<div class="cmp-v2-body">
-                <div class="cmp-path-stage" aria-label="${escapeHtml(chapter.name)} Progression Path">
-                  <svg class="cmp-rail-svg" viewBox="0 0 1000 320" preserveAspectRatio="none" aria-hidden="true">
-                    ${pathSegmentsHtml}
-                  </svg>
-                  ${levels
-                    .map((lvl, idx) => {
-                      const pt = coords[idx];
-                      const unlocked = snap.unlockedLevelIds.includes(lvl.id);
-                      const completed = snap.completedLevelIds.includes(lvl.id);
-                      const isSelected = lvl.id === selectedId;
-                      const isCurrent = unlocked && !completed;
-                      const rec = snap.levelRecords[lvl.id];
-                      const num = String(lvl.order ?? idx + 1).padStart(2, '0');
-                      return `
-                        <button
-                          type="button"
-                          class="cmp-path-node ${completed ? 'completed' : unlocked ? 'unlocked' : 'locked'}${isSelected ? ' selected' : ''}${isCurrent ? ' current' : ''}"
-                          style="left:${(pt.x / 10).toFixed(2)}%;top:${((pt.y / 320) * 100).toFixed(2)}%;--node-accent:${lvl.arena.theme.player}"
-                          data-cmp-node="${escapeHtml(lvl.id)}"
-                          aria-label="Stage ${num} ${escapeHtml(lvl.name)}"
-                        >
-                          <span class="cmp-stage-num">${num}</span>
-                          <span class="cmp-stage-stars">${completed ? renderStars(rec?.bestStars ?? 1) : unlocked ? '●' : '🔒'}</span>
-                        </button>
-                      `;
-                    })
-                    .join('')}
-                </div>
+        <div class="cmp-journey-foot">
+          <span>Scroll right to explore all chapters · Tap any stage to inspect</span>
+          <div class="cmp-legend">
+            <span class="cmp-leg-item"><i class="done"></i>CLEARED</span>
+            <span class="cmp-leg-item"><i class="open"></i>READY</span>
+            <span class="cmp-leg-item"><i class="locked"></i>LOCKED</span>
+          </div>
+        </div>
 
-                <div class="cmp-preview-col" data-cmp-preview>
-                  ${renderLevelPreview(selectedLevel, snap)}
-                </div>
-              </div>`
-            : `<div class="cmp-chapter-veil">
-                <div class="cmp-veil-lock" aria-hidden="true">🔒</div>
-                <h3>CHAPTER ${String(chapter.order).padStart(2, '0')} SEALED</h3>
-                <p>Clear Chapter ${String(chapter.order - 1).padStart(2, '0')} to unlock this sector.</p>
-                <button class="arcade-play compact" type="button" data-cmp-ch="${escapeHtml(chapters[Math.max(0, chIdx - 1)].id)}">
-                  <span class="arcade-play-core">RETURN TO CH ${String(chapter.order - 1).padStart(2, '0')}</span>
-                </button>
-              </div>`
-        }
+        ${modalLevel ? renderLevelDialog(modalLevel, snap) : ''}
       </div>
     `;
 
+    const scroller = container.querySelector<HTMLElement>('[data-cmp-scroller]');
+    if (scroller) {
+      if (savedScrollLeft !== null) {
+        scroller.scrollLeft = savedScrollLeft;
+      } else if (focusNode) {
+        requestAnimationFrame(() => {
+          const target = Math.max(0, focusNode.x - scroller.clientWidth * 0.42);
+          scroller.scrollLeft = target;
+        });
+      }
+      scroller.addEventListener('scroll', () => {
+        savedScrollLeft = scroller.scrollLeft;
+      }, { passive: true });
+    }
+
     container.querySelector('[data-cmp-back]')?.addEventListener('click', callbacks.onBack);
     container.querySelector('[data-cmp-classic]')?.addEventListener('click', callbacks.onStartClassic);
-    container.querySelectorAll<HTMLButtonElement>('[data-cmp-ch]').forEach((btn) => {
+
+    container.querySelectorAll<HTMLButtonElement>('[data-cmp-scroll]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const chId = btn.dataset.cmpCh;
-        if (!chId) return;
-        activeChapterId = chId;
-        selectedId = pickDefaultLevel(chId);
-        draw();
+        if (!scroller) return;
+        const dir = Number(btn.dataset.cmpScroll || '1');
+        scroller.scrollBy({ left: dir * Math.max(240, scroller.clientWidth * 0.6), behavior: 'smooth' });
       });
     });
+
     container.querySelectorAll<HTMLButtonElement>('[data-cmp-node]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.cmpNode;
         if (!id || !allLevelsRegistry.has(id)) return;
-        selectedId = id;
+        if (scroller) savedScrollLeft = scroller.scrollLeft;
+        modalLevelId = id;
         draw();
       });
     });
+
+    container.querySelectorAll<HTMLButtonElement>('[data-cmp-cancel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        modalLevelId = null;
+        draw();
+      });
+    });
+
+    container.querySelector<HTMLElement>('[data-cmp-modal-backdrop]')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) {
+        modalLevelId = null;
+        draw();
+      }
+    });
+
     container.querySelector<HTMLButtonElement>('[data-cmp-play]')?.addEventListener('click', (e) => {
       const id = (e.currentTarget as HTMLButtonElement).dataset.cmpPlay;
       if (!id) return;
