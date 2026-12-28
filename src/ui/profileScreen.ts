@@ -1,4 +1,5 @@
 import { loadUnifiedSave } from '../game/persistence/schema.ts';
+import { getEquippedCosmeticDef } from '../game/progression/cosmetics.ts';
 import {
   claimDailyLoginReward,
   getChrononBalance,
@@ -46,6 +47,7 @@ export function renderProfileScreenInto(
     const daily = getDailyLoginStatus();
     const classic = loadClassicRecord();
     const txs = getRecentTransactions(8);
+    const banner = getEquippedCosmeticDef('banner');
     const winRate =
       profile.runsPlayed > 0
         ? Math.round((profile.victories / profile.runsPlayed) * 100)
@@ -65,7 +67,8 @@ export function renderProfileScreenInto(
 
         <div class="prof-scroll">
           <div class="prof-hero-grid">
-            <div class="prof-card prof-identity">
+            <div class="prof-card prof-identity" style="border-color:${banner.banner?.border ?? 'rgba(148,163,184,0.28)'};background:${banner.banner?.gradient ?? 'rgba(7,11,18,0.84)'};box-shadow:0 0 22px ${banner.banner?.glow ?? 'transparent'}">
+              <div class="prof-banner-tag" style="color:${banner.accent}">${escapeHtml(banner.banner?.badge ?? 'STANDARD')} · ${escapeHtml(banner.name.toUpperCase())}</div>
               <form class="prof-name-row" data-prof-name-form>
                 <input
                   type="text"

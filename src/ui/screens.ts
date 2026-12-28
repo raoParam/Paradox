@@ -13,6 +13,7 @@ import { ABILITY_ICONS, ANOMALY_ICONS, UI_ICONS } from './icons.ts';
 import { renderGuideMarkup, renderGuideSection, type GuideTabId } from './guide.ts';
 import { renderCampaignMapInto } from './campaignMap.ts';
 import { renderProfileScreenInto } from './profileScreen.ts';
+import { renderStoreScreenInto } from './storeScreen.ts';
 import {
   getAllCampaignLevelIds,
   getNextCampaignLevel,
@@ -33,6 +34,7 @@ export interface ScreensActions {
   onNextLevel: (nextLevel: LevelConfig) => void;
   getActiveLevel: () => LevelConfig;
   getLastRewardSummary: () => AtomicRunRewardSummary | null;
+  onCosmeticsChanged: () => void;
   onPause: () => void;
   onResume: () => void;
   onRestart: () => void;
@@ -165,7 +167,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
   const overlay = document.createElement('div');
   overlay.className = 'overlay lobby-mode';
 
-  let currentModal: 'main' | 'campaign' | 'profile' | 'howto' | 'scores' | 'settings' = 'main';
+  let currentModal: 'main' | 'campaign' | 'store' | 'collection' | 'profile' | 'howto' | 'scores' | 'settings' = 'main';
   let settingsOrigin: 'main' | 'paused' = 'main';
   let lastSnapshot: HudSnapshot | null = null;
   let lastAnomalyId = '';
@@ -319,8 +321,14 @@ export function createScreens(actions: ScreensActions): ScreensView {
               <button class="arcade-nav-item" type="button" data-action="classic">
                 ${UI_ICONS.bolt(15)}<span>CLASSIC</span>
               </button>
+              <button class="arcade-nav-item" type="button" data-action="store">
+                ${UI_ICONS.play(13)}<span>STORE</span>
+              </button>
+              <button class="arcade-nav-item" type="button" data-action="collection">
+                ${UI_ICONS.shield(15)}<span>COLLECTION</span>
+              </button>
               <button class="arcade-nav-item" type="button" data-action="profile">
-                ${UI_ICONS.shield(15)}<span>PROFILE</span>
+                ${UI_ICONS.scores(15)}<span>PROFILE</span>
               </button>
               <button class="arcade-nav-item" type="button" data-action="howto">
                 ${UI_ICONS.guide(15)}<span>GUIDE</span>
@@ -377,6 +385,14 @@ export function createScreens(actions: ScreensActions): ScreensView {
       swapView(renderCampaignMap);
     });
     overlay.querySelector('[data-action="classic"]')?.addEventListener('click', actions.onStartClassic);
+    overlay.querySelector('[data-action="store"]')?.addEventListener('click', () => {
+      currentModal = 'store';
+      swapView(() => renderStore('store'));
+    });
+    overlay.querySelector('[data-action="collection"]')?.addEventListener('click', () => {
+      currentModal = 'collection';
+      swapView(() => renderStore('collection'));
+    });
     overlay.querySelector('[data-action="profile"]')?.addEventListener('click', () => {
       currentModal = 'profile';
       swapView(renderProfile);
@@ -402,6 +418,18 @@ export function createScreens(actions: ScreensActions): ScreensView {
       if (actions.getLobbyDemoState().hasSaved) {
         actions.onToggleLobbyDemoMode();
       }
+    });
+  };
+
+  const renderStore = (mode: 'store' | 'collection') => {
+    overlay.className = 'overlay modal-mode';
+    replayChipEl = null;
+    renderStoreScreenInto(overlay, mode, {
+      onBack: () => {
+        currentModal = 'main';
+        swapView(renderMainMenu);
+      },
+      onCosmeticsChanged: () => actions.onCosmeticsChanged(),
     });
   };
 
@@ -926,6 +954,8 @@ export function createScreens(actions: ScreensActions): ScreensView {
         settingsOrigin = 'main';
         swapView(() => {
           if (currentModal === 'campaign') renderCampaignMap();
+          else if (currentModal === 'store') renderStore('store');
+          else if (currentModal === 'collection') renderStore('collection');
           else if (currentModal === 'profile') renderProfile();
           else if (currentModal === 'howto') renderHowTo();
           else if (currentModal === 'scores') renderHighScores();

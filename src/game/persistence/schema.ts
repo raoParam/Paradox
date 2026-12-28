@@ -1,10 +1,12 @@
 import { BASELINE_LEVEL_ID } from '../content/levels.ts';
+import { getDefaultOwnedCosmeticIds } from '../content/cosmetics.ts';
 import { buildDefaultLayouts, type HudLayouts } from '../hudLayout.ts';
 import { DEFAULT_SETTINGS, type CompactLobbyRecording } from '../state.ts';
 import type { GameSettings, HighScoreEntry } from '../types.ts';
 
-export const SAVE_SCHEMA_VERSION = 3;
-export const UNIFIED_SAVE_KEY = 'paradox.save.v3';
+export const SAVE_SCHEMA_VERSION = 4;
+export const UNIFIED_SAVE_KEY = 'paradox.save.v4';
+export const V3_SAVE_KEY = 'paradox.save.v3';
 export const V2_SAVE_KEY = 'paradox.save.v2';
 
 // Legacy v1 keys kept intact for backward compatibility & safe OTA rollback.
@@ -57,12 +59,24 @@ export interface ChrononTransaction {
   amount: number; // positive credit, negative debit (integer)
   balanceAfter: number;
   reason: string;
-  category: 'first_clear' | 'star_bonus' | 'milestone' | 'achievement' | 'daily_login' | 'streak_bonus' | 'classic' | 'system';
+  category:
+    | 'first_clear'
+    | 'star_bonus'
+    | 'milestone'
+    | 'achievement'
+    | 'daily_login'
+    | 'streak_bonus'
+    | 'classic'
+    | 'purchase'
+    | 'system';
   createdAtIso: string;
 }
 
 export interface EconomyStateV3 {
+  /** Display-only recent ledger (capped at 60 rows). */
   transactions: ChrononTransaction[];
+  /** Durable idempotency set — never truncated by display ledger slicing. */
+  processedTxIds: string[];
   processedRunIds: string[];
   claimedRewardIds: string[];
 }
@@ -71,6 +85,7 @@ export interface SaveProgressionV2 {
   selectedLevelId: string;
   selectedAvatarId: string | null;
   unlockedAchievementIds: string[];
+  ownedCosmeticIds: string[];
   equippedCosmetics: Record<string, string>;
   wallet: Record<string, number>;
   unlockedLevelIds: string[];
@@ -82,8 +97,8 @@ export interface SaveProgressionV2 {
   economy: EconomyStateV3;
 }
 
-export interface SaveDataV3 {
-  schemaVersion: 3;
+export interface SaveDataV4 {
+  schemaVersion: 4;
   updatedAtIso: string;
   clearedHighScoresAtIso: string | null;
   settings: GameSettings;
@@ -94,8 +109,9 @@ export interface SaveDataV3 {
   progression: SaveProgressionV2;
 }
 
-/** Backwards-compatible type alias used by earlier modules/tests. */
-export type SaveDataV2 = SaveDataV3;
+/** Backwards-compatible aliases. */
+export type SaveDataV3 = SaveDataV4;
+export type SaveDataV2 = SaveDataV4;
 
 export interface LegacySaveBundle {
   settings?: unknown;
@@ -134,7 +150,7 @@ export function createDefaultProfile(): PlayerProfileV3 {
   };
 }
 
-export function createDefaultSaveData(nowIso = new Date().toISOString()): SaveDataV3 {
+export function createDefaultSaveData(nowIso = new Date().toISOString()): SaveDataV4 {
   return {
     schemaVersion: SAVE_SCHEMA_VERSION,
     updatedAtIso: nowIso,
@@ -148,6 +164,7 @@ export function createDefaultSaveData(nowIso = new Date().toISOString()): SaveDa
       selectedLevelId: BASELINE_LEVEL_ID,
       selectedAvatarId: null,
       unlockedAchievementIds: [],
+      ownedCosmeticIds: getDefaultOwnedCosmeticIds(),
       equippedCosmetics: {},
       wallet: { chronons: 0 },
       unlockedLevelIds: [],
@@ -163,6 +180,7 @@ export function createDefaultSaveData(nowIso = new Date().toISOString()): SaveDa
       },
       economy: {
         transactions: [],
+        processedTxIds: [],
         processedRunIds: [],
         claimedRewardIds: [],
       },
@@ -216,7 +234,6 @@ function mergeHighScores(
   const clearedMs = clearedAtIso ? Date.parse(clearedAtIso) : NaN;
   for (const e of legacy) {
     if (!e || typeof e.id !== 'string' || byId.has(e.id)) continue;
-    // Do not resurrect intentionally cleared records from stale legacy storage.
     if (Number.isFinite(clearedMs)) {
       const entryMs = Date.parse(e.dateIso);
       if (!Number.isFinite(entryMs) || entryMs <= clearedMs) continue;
@@ -284,9 +301,7 @@ function sanitizeWallet(raw: unknown): Record<string, number> {
   const out: Record<string, number> = { chronons: 0 };
   if (!raw || typeof raw !== 'object') return out;
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof v === 'number' && Number.isFinite(v) && Number.isInteger(v) && v >= 0) {
-      out[k] = Math.min(Number.MAX_SAFE_INTEGER, v);
-    } else if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
       out[k] = Math.floor(Math.min(Number.MAX_SAFE_INTEGER, v));
     }
   }
@@ -296,7 +311,7 @@ function sanitizeWallet(raw: unknown): Record<string, number> {
 
 function sanitizeEconomy(raw: unknown): EconomyStateV3 {
   if (!raw || typeof raw !== 'object') {
-    return { transactions: [], processedRunIds: [], claimedRewardIds: [] };
+    return { transactions: [], processedTxIds: [], processedRunIds: [], claimedRewardIds: [] };
   }
   const e = raw as Partial<EconomyStateV3>;
   const txs = Array.isArray(e.transactions)
@@ -314,13 +329,25 @@ function sanitizeEconomy(raw: unknown): EconomyStateV3 {
         )
         .slice(0, 60)
     : [];
+  // Seed durable processedTxIds from any existing display transactions as well (migration safety).
+  const txIdSet = new Set<string>();
+  if (Array.isArray(e.processedTxIds)) {
+    for (const id of e.processedTxIds) if (typeof id === 'string') txIdSet.add(id);
+  }
+  for (const t of txs) txIdSet.add(t.id);
+
   const processedRunIds = Array.isArray(e.processedRunIds)
-    ? Array.from(new Set(e.processedRunIds.filter((x): x is string => typeof x === 'string'))).slice(-200)
+    ? Array.from(new Set(e.processedRunIds.filter((x): x is string => typeof x === 'string')))
     : [];
   const claimedRewardIds = Array.isArray(e.claimedRewardIds)
     ? Array.from(new Set(e.claimedRewardIds.filter((x): x is string => typeof x === 'string')))
     : [];
-  return { transactions: txs, processedRunIds, claimedRewardIds };
+  return {
+    transactions: txs,
+    processedTxIds: Array.from(txIdSet),
+    processedRunIds,
+    claimedRewardIds,
+  };
 }
 
 function sanitizeDailyLogin(raw: unknown): DailyLoginStateV3 {
@@ -367,21 +394,25 @@ function sanitizeRecording(raw: unknown): CompactLobbyRecording | null {
 }
 
 /**
- * Pure, backward-compatible migration runner converting v1 legacy bundles, v2 saves,
- * v3 saves, or corrupt/unknown payloads into a validated SaveDataV3 snapshot.
+ * Pure, backward-compatible migration runner converting v1, v2, v3, v4, or corrupt/unknown
+ * payloads into a validated SaveDataV4 snapshot.
  */
 export function migrateSaveData(
   raw: unknown,
   legacyFallback?: LegacySaveBundle,
   nowIso = new Date().toISOString()
-): SaveDataV3 {
+): SaveDataV4 {
   const base = createDefaultSaveData(nowIso);
 
   if (raw && typeof raw === 'object') {
     const ver = (raw as { schemaVersion?: unknown }).schemaVersion;
-    if (ver === 2 || ver === 3) {
-      const s = raw as Partial<SaveDataV3>;
+    if (ver === 2 || ver === 3 || ver === 4) {
+      const s = raw as Partial<SaveDataV4>;
       const prog = s.progression && typeof s.progression === 'object' ? s.progression : undefined;
+      const ownedSet = new Set<string>(getDefaultOwnedCosmeticIds());
+      if (Array.isArray(prog?.ownedCosmeticIds)) {
+        for (const id of prog.ownedCosmeticIds) if (typeof id === 'string') ownedSet.add(id);
+      }
       return {
         schemaVersion: SAVE_SCHEMA_VERSION,
         updatedAtIso: typeof s.updatedAtIso === 'string' ? s.updatedAtIso : nowIso,
@@ -406,6 +437,7 @@ export function migrateSaveData(
           unlockedAchievementIds: Array.isArray(prog?.unlockedAchievementIds)
             ? Array.from(new Set(prog.unlockedAchievementIds.filter((id): id is string => typeof id === 'string')))
             : [],
+          ownedCosmeticIds: Array.from(ownedSet),
           equippedCosmetics:
             prog?.equippedCosmetics && typeof prog.equippedCosmetics === 'object'
               ? { ...prog.equippedCosmetics }
@@ -467,15 +499,12 @@ function safeParse(raw: string | null): unknown {
   }
 }
 
-/**
- * Reads unified v3 save if present, migrating seamlessly from v2 or v1, and reconciles
- * rollback-safe legacy scores (without resurrecting intentionally cleared records).
- */
-export function loadUnifiedSave(storage?: StorageLike | null): SaveDataV3 {
+export function loadUnifiedSave(storage?: StorageLike | null): SaveDataV4 {
   const s = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
   if (!s) return createDefaultSaveData();
   try {
-    const v3Raw = safeParse(s.getItem(UNIFIED_SAVE_KEY));
+    const v4Raw = safeParse(s.getItem(UNIFIED_SAVE_KEY));
+    const v3Raw = safeParse(s.getItem(V3_SAVE_KEY));
     const v2Raw = safeParse(s.getItem(V2_SAVE_KEY));
     const legacyScores = sanitizeScores(safeParse(s.getItem(LEGACY_KEYS.highScores)));
     const legacySettings = safeParse(s.getItem(LEGACY_KEYS.settings));
@@ -484,11 +513,13 @@ export function loadUnifiedSave(storage?: StorageLike | null): SaveDataV3 {
     const legacyRecording = safeParse(s.getItem(LEGACY_KEYS.recording));
 
     const candidate =
-      v3Raw && typeof v3Raw === 'object' && (v3Raw as { schemaVersion?: unknown }).schemaVersion === 3
-        ? v3Raw
-        : v2Raw && typeof v2Raw === 'object' && (v2Raw as { schemaVersion?: unknown }).schemaVersion === 2
-          ? v2Raw
-          : null;
+      v4Raw && typeof v4Raw === 'object' && (v4Raw as { schemaVersion?: unknown }).schemaVersion === 4
+        ? v4Raw
+        : v3Raw && typeof v3Raw === 'object' && (v3Raw as { schemaVersion?: unknown }).schemaVersion === 3
+          ? v3Raw
+          : v2Raw && typeof v2Raw === 'object' && (v2Raw as { schemaVersion?: unknown }).schemaVersion === 2
+            ? v2Raw
+            : null;
 
     if (candidate) {
       const migrated = migrateSaveData(candidate);
@@ -502,7 +533,12 @@ export function loadUnifiedSave(storage?: StorageLike | null): SaveDataV3 {
       if (!('settings' in candidate) && legacySettings) {
         migrated.settings = sanitizeSettings(legacySettings);
       }
-      if (!('hudLayouts' in candidate) && legacyLayouts && typeof legacyLayouts === 'object' && (legacyLayouts as HudLayouts).version === 1) {
+      if (
+        !('hudLayouts' in candidate) &&
+        legacyLayouts &&
+        typeof legacyLayouts === 'object' &&
+        (legacyLayouts as HudLayouts).version === 1
+      ) {
         migrated.hudLayouts = legacyLayouts as HudLayouts;
       }
       return migrated;
@@ -520,28 +556,43 @@ export function loadUnifiedSave(storage?: StorageLike | null): SaveDataV3 {
   }
 }
 
-export function writeUnifiedSave(data: SaveDataV3, storage?: StorageLike | null): void {
+/**
+ * Persists SaveDataV4 atomically and returns `true` only if the primary v4 key
+ * was actually written. Best-effort mirrors v3 & v2 for OTA rollback safety.
+ */
+export function writeUnifiedSave(data: SaveDataV4, storage?: StorageLike | null): boolean {
   const s = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
-  if (!s) return;
+  if (!s) return false;
   try {
     const validated = migrateSaveData(data);
-    const json = JSON.stringify(validated);
-    s.setItem(UNIFIED_SAVE_KEY, json);
-    // Keep v2 mirror for safe OTA rollback to Phase 2 builds.
-    s.setItem(V2_SAVE_KEY, JSON.stringify({ ...validated, schemaVersion: 2 }));
+    s.setItem(UNIFIED_SAVE_KEY, JSON.stringify(validated));
+    try {
+      s.setItem(V3_SAVE_KEY, JSON.stringify({ ...validated, schemaVersion: 3 }));
+      s.setItem(V2_SAVE_KEY, JSON.stringify({ ...validated, schemaVersion: 2 }));
+    } catch {
+      // Secondary rollback mirrors are best-effort once primary v4 succeeded.
+    }
+    return true;
   } catch {
-    // ignore storage quota errors
+    return false;
   }
 }
 
-export function updateUnifiedSave(
-  updater: (current: SaveDataV3) => SaveDataV3,
+export function tryUpdateUnifiedSave(
+  updater: (current: SaveDataV4) => SaveDataV4,
   storage?: StorageLike | null
-): SaveDataV3 {
+): { ok: boolean; save: SaveDataV4 } {
   const current = loadUnifiedSave(storage);
   const next = updater(current);
   next.schemaVersion = SAVE_SCHEMA_VERSION;
   next.updatedAtIso = new Date().toISOString();
-  writeUnifiedSave(next, storage);
-  return next;
+  const ok = writeUnifiedSave(next, storage);
+  return { ok, save: next };
+}
+
+export function updateUnifiedSave(
+  updater: (current: SaveDataV4) => SaveDataV4,
+  storage?: StorageLike | null
+): SaveDataV4 {
+  return tryUpdateUnifiedSave(updater, storage).save;
 }

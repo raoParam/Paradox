@@ -1,5 +1,7 @@
 import type { AnomalyDefinition } from './anomalies.ts';
-import { BASELINE_LEVEL_CONFIG, type LevelConfig } from './content/levels.ts';
+import type { CosmeticItemDef, ShipShapeMeta } from './content/cosmetics.ts';
+import { BASELINE_LEVEL_CONFIG, type ArenaThemeConfig, type LevelConfig } from './content/levels.ts';
+import { getEquippedCosmeticDef } from './progression/cosmetics.ts';
 import {
   type CloneEntity,
   type EnergyShard,
@@ -14,6 +16,99 @@ import {
   type TimeBombEntity,
   type Vec2,
 } from './types.ts';
+
+export function drawShipGeometry(
+  ctx: CanvasRenderingContext2D,
+  kind: ShipShapeMeta['kind'],
+  r: number,
+  fill: string,
+  stroke: string,
+  core: string
+): void {
+  ctx.beginPath();
+  switch (kind) {
+    case 'delta_wing':
+      ctx.moveTo(r * 1.18, 0);
+      ctx.lineTo(-r * 0.72, -r * 1.08);
+      ctx.lineTo(-r * 0.42, -r * 0.25);
+      ctx.lineTo(-r * 0.85, 0);
+      ctx.lineTo(-r * 0.42, r * 0.25);
+      ctx.lineTo(-r * 0.72, r * 1.08);
+      break;
+    case 'interceptor':
+      ctx.moveTo(r * 1.28, -r * 0.24);
+      ctx.lineTo(r * 0.52, -r * 0.28);
+      ctx.lineTo(-r * 0.78, -r * 0.92);
+      ctx.lineTo(-r * 0.38, 0);
+      ctx.lineTo(-r * 0.78, r * 0.92);
+      ctx.lineTo(r * 0.52, r * 0.28);
+      ctx.lineTo(r * 1.28, r * 0.24);
+      ctx.lineTo(r * 0.86, 0);
+      break;
+    case 'crane':
+      ctx.moveTo(r * 1.3, 0);
+      ctx.lineTo(r * 0.15, -r * 0.38);
+      ctx.lineTo(-r * 0.32, -r * 1.12);
+      ctx.lineTo(-r * 0.46, -r * 0.28);
+      ctx.lineTo(-r * 0.96, 0);
+      ctx.lineTo(-r * 0.46, r * 0.28);
+      ctx.lineTo(-r * 0.32, r * 1.12);
+      ctx.lineTo(r * 0.15, r * 0.38);
+      break;
+    case 'void_dart':
+      ctx.moveTo(r * 1.38, 0);
+      ctx.lineTo(-r * 0.2, -r * 0.42);
+      ctx.lineTo(-r * 0.94, -r * 0.62);
+      ctx.lineTo(-r * 0.52, 0);
+      ctx.lineTo(-r * 0.94, r * 0.62);
+      ctx.lineTo(-r * 0.2, r * 0.42);
+      break;
+    case 'chrono_prism':
+      ctx.moveTo(r * 1.2, 0);
+      ctx.lineTo(0, -r * 0.86);
+      ctx.lineTo(-r * 0.92, 0);
+      ctx.lineTo(0, r * 0.86);
+      break;
+    case 'solar_kite':
+      ctx.moveTo(r * 1.25, 0);
+      ctx.lineTo(r * 0.12, -r * 0.98);
+      ctx.lineTo(-r * 0.85, -r * 0.38);
+      ctx.lineTo(-r * 0.6, 0);
+      ctx.lineTo(-r * 0.85, r * 0.38);
+      ctx.lineTo(r * 0.12, r * 0.98);
+      break;
+    case 'sovereign':
+      ctx.moveTo(r * 1.32, 0);
+      ctx.lineTo(r * 0.45, -r * 0.46);
+      ctx.lineTo(r * 0.08, -r * 1.05);
+      ctx.lineTo(-r * 0.52, -r * 0.52);
+      ctx.lineTo(-r * 0.95, -r * 0.72);
+      ctx.lineTo(-r * 0.56, 0);
+      ctx.lineTo(-r * 0.95, r * 0.72);
+      ctx.lineTo(-r * 0.52, r * 0.52);
+      ctx.lineTo(r * 0.08, r * 1.05);
+      ctx.lineTo(r * 0.45, r * 0.46);
+      break;
+    case 'paper_plane':
+    default:
+      ctx.moveTo(r * 1.24, 0);
+      ctx.lineTo(-r * 0.76, -r * 0.86);
+      ctx.lineTo(-r * 0.36, 0);
+      ctx.lineTo(-r * 0.76, r * 0.86);
+      break;
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(r * 0.14, 0, 3.6, 0, Math.PI * 2);
+  ctx.fillStyle = core;
+  ctx.fill();
+}
 
 export interface RenderState {
   player: PlayerEntity;
@@ -76,12 +171,42 @@ export class ArenaRenderer {
   private height = 1;
   private dpr = 1;
   private level: LevelConfig = BASELINE_LEVEL_CONFIG;
+  private equippedShip: CosmeticItemDef;
+  private equippedTheme: CosmeticItemDef;
+  private equippedTrail: CosmeticItemDef;
+  private equippedPulse: CosmeticItemDef;
+  private equippedDash: CosmeticItemDef;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) throw new Error('Could not initialize 2D canvas context');
     this.ctx = ctx;
+    this.equippedShip = getEquippedCosmeticDef('ship');
+    this.equippedTheme = getEquippedCosmeticDef('arena_theme');
+    this.equippedTrail = getEquippedCosmeticDef('trail');
+    this.equippedPulse = getEquippedCosmeticDef('pulse');
+    this.equippedDash = getEquippedCosmeticDef('dash');
     this.resize();
+  }
+
+  public refreshCosmetics(): void {
+    this.equippedShip = getEquippedCosmeticDef('ship');
+    this.equippedTheme = getEquippedCosmeticDef('arena_theme');
+    this.equippedTrail = getEquippedCosmeticDef('trail');
+    this.equippedPulse = getEquippedCosmeticDef('pulse');
+    this.equippedDash = getEquippedCosmeticDef('dash');
+  }
+
+  private getEffectiveTheme(): ArenaThemeConfig & { gridColor?: string } {
+    const base = this.level.arena.theme;
+    if (this.equippedTheme && !this.equippedTheme.isDefault && this.equippedTheme.arenaTheme) {
+      return {
+        ...base,
+        ...this.equippedTheme.arenaTheme,
+        clonePalette: base.clonePalette,
+      };
+    }
+    return base;
   }
 
   public resize(lowEffects = false): void {
@@ -130,7 +255,7 @@ export class ArenaRenderer {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
-    ctx.fillStyle = this.level.arena.theme.background;
+    ctx.fillStyle = this.getEffectiveTheme().background;
     ctx.fillRect(0, 0, this.width, this.height);
     // Responsive arena framing driven by LevelConfig dimensions
     const { originX, originY, scale } = this.computeArenaFrame(state.isMenuBackdrop);
@@ -213,7 +338,7 @@ export class ArenaRenderer {
   }
 
   private drawArena(ctx: CanvasRenderingContext2D, state: RenderState): void {
-    const theme = this.level.arena.theme;
+    const theme = this.getEffectiveTheme();
     const m = this.level.arena.margin;
     const w = this.level.arena.width - m * 2;
     const h = this.level.arena.height - m * 2;
@@ -240,7 +365,7 @@ export class ArenaRenderer {
     ctx.strokeStyle =
       state.activeAnomaly?.id === 'frozen_ground'
         ? 'rgba(56, 189, 248, 0.08)'
-        : COLORS.gridMinor;
+        : theme.gridColor ?? COLORS.gridMinor;
     ctx.lineWidth = 1;
     for (let x = m + 50; x < m + w; x += 50) {
       ctx.moveTo(x, m);
@@ -620,24 +745,27 @@ export class ArenaRenderer {
         ctx.arc(0, 0, wave.radius, 0, Math.PI * 2);
         ctx.stroke();
       } else if (wave.owner === 'player') {
-        const color = wave.reflected ? '#a7f3d0' : this.level.arena.theme.player;
+        const pulseMeta = this.equippedPulse.pulse;
+        const color = wave.reflected ? '#a7f3d0' : pulseMeta?.color ?? this.getEffectiveTheme().player;
+        const coreColor = pulseMeta?.core ?? COLORS.playerCore;
+        const rings = Math.max(1, Math.min(3, pulseMeta?.rings ?? 1));
         ctx.beginPath();
         ctx.arc(0, 0, wave.radius, 0, Math.PI * 2);
-        ctx.fillStyle = wave.reflected ? 'rgba(167, 243, 208, 0.16)' : 'rgba(0, 245, 160, 0.14)';
+        ctx.fillStyle = hexToRgba(color, 0.14);
         ctx.globalAlpha = alpha;
         ctx.fill();
 
-        ctx.strokeStyle = color;
-        ctx.lineWidth = Math.max(1.5, 4.5 * (1 - t));
-        ctx.globalAlpha = alpha * 0.95;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(0, 0, Math.max(2, wave.radius * 0.78), 0, Math.PI * 2);
-        ctx.strokeStyle = COLORS.playerCore;
-        ctx.lineWidth = 1.5;
-        ctx.globalAlpha = alpha * 0.55;
-        ctx.stroke();
+        if (pulseMeta?.dashed) ctx.setLineDash([12, 8]);
+        for (let rIdx = 0; rIdx < rings; rIdx++) {
+          const scale = 1 - rIdx * 0.22;
+          ctx.beginPath();
+          ctx.arc(0, 0, Math.max(2, wave.radius * scale), 0, Math.PI * 2);
+          ctx.strokeStyle = rIdx === 0 ? color : coreColor;
+          ctx.lineWidth = rIdx === 0 ? Math.max(1.5, 4.5 * (1 - t)) : 1.5;
+          ctx.globalAlpha = alpha * (rIdx === 0 ? 0.95 : 0.55);
+          ctx.stroke();
+        }
+        if (pulseMeta?.dashed) ctx.setLineDash([]);
       } else {
         ctx.beginPath();
         ctx.arc(0, 0, wave.radius, 0, Math.PI * 2);
@@ -747,13 +875,24 @@ export class ArenaRenderer {
     const blinkSkip =
       player.invulnTicks > 0 && Math.floor(player.invulnTicks / 4) % 2 === 0;
 
-    const playerColor = this.level.arena.theme.player;
+    const shipMeta = this.equippedShip.ship;
+    const playerColor = shipMeta?.primary ?? this.getEffectiveTheme().player;
+    const playerCore = shipMeta?.core ?? COLORS.playerCore;
+    const trailMeta = this.equippedTrail.trail;
+    const dashMeta = this.equippedDash.dash;
     for (let i = 0; i < trail.length; i++) {
       const pt = trail[i];
       const ratio = (i + 1) / (trail.length + 1);
       ctx.save();
-      ctx.globalAlpha = ratio * (isDashing ? 0.5 : isGhost ? 0.3 : 0.22);
-      ctx.fillStyle = isGhost ? '#c4b5fd' : playerColor;
+      ctx.globalAlpha = ratio * (isDashing ? 0.52 : isGhost ? 0.3 : 0.24);
+      const tColor = isGhost
+        ? '#c4b5fd'
+        : isDashing && dashMeta
+          ? dashMeta.color
+          : trailMeta?.style === 'prism' && i % 2 === 0
+            ? trailMeta.accent
+            : trailMeta?.color ?? playerColor;
+      ctx.fillStyle = tColor;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, player.radius * (0.4 + ratio * 0.45), 0, Math.PI * 2);
       ctx.fill();
@@ -762,6 +901,14 @@ export class ArenaRenderer {
 
     ctx.save();
     ctx.translate(player.x, player.y);
+
+    if (isDashing && dashMeta?.ring) {
+      ctx.beginPath();
+      ctx.arc(0, 0, player.radius + 16, 0, Math.PI * 2);
+      ctx.strokeStyle = hexToRgba(dashMeta.color, 0.72);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
 
     if (player.reflectReady) {
       ctx.beginPath();
@@ -793,24 +940,14 @@ export class ArenaRenderer {
     if (!blinkSkip) {
       ctx.globalAlpha = isGhost ? 0.52 : 1;
       ctx.rotate(player.angle);
-      const r = player.radius;
-      ctx.beginPath();
-      ctx.moveTo(r * 1.24, 0);
-      ctx.lineTo(-r * 0.76, -r * 0.86);
-      ctx.lineTo(-r * 0.36, 0);
-      ctx.lineTo(-r * 0.76, r * 0.86);
-      ctx.closePath();
-
-      ctx.fillStyle = player.hitFlashTicks > 0 ? '#ff2e55' : isGhost ? '#c4b5fd' : playerColor;
-      ctx.fill();
-      ctx.strokeStyle = COLORS.playerCore;
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(r * 0.14, 0, 3.6, 0, Math.PI * 2);
-      ctx.fillStyle = COLORS.playerCore;
-      ctx.fill();
+      drawShipGeometry(
+        ctx,
+        shipMeta?.kind ?? 'paper_plane',
+        player.radius,
+        player.hitFlashTicks > 0 ? '#ff2e55' : isGhost ? '#c4b5fd' : playerColor,
+        playerCore,
+        playerCore
+      );
       ctx.globalAlpha = 1;
     }
 

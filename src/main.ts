@@ -163,6 +163,9 @@ screens = createScreens({
   },
   getActiveLevel: () => engine.getLevel(),
   getLastRewardSummary: () => lastRewardSummary,
+  onCosmeticsChanged: () => {
+    engine.getRenderer().refreshCosmetics();
+  },
   onPause: () => engine.pause(),
   onResume: () => {
     controls.resetPointers();

@@ -193,7 +193,8 @@ describe('daily login rewards, 7-day streak & clock rollback safety', () => {
     expect(day7.claimed).toBe(true);
     expect(day7.streak).toBe(7);
     expect(day7.streakBonusChronons).toBe(200);
-    expect(day7.totalChronons).toBe(225);
+    expect(day7.achievementChronons).toBe(100);
+    expect(day7.totalChronons).toBe(325);
 
     // Skip 2 days -> streak resets to 1
     const resetDay = claimDailyLoginReward(new Date(2026, 11, 10, 12, 0, 0), storage);
@@ -255,7 +256,7 @@ describe('SaveDataV3 migrations, cleared-score protection & player profile', () 
 
   it('recovers safely from unknown future schema versions', () => {
     const recovered = migrateSaveData({ schemaVersion: 999, junk: true });
-    expect(recovered.schemaVersion).toBe(3);
+    expect(recovered.schemaVersion).toBe(SAVE_SCHEMA_VERSION);
     expect(recovered.progression.wallet.chronons).toBe(0);
   });
 

@@ -8,9 +8,9 @@ import type { LevelConfig } from '../content/levels.ts';
 import {
   createEmptyLevelRecord,
   loadUnifiedSave,
-  updateUnifiedSave,
+  tryUpdateUnifiedSave,
   type ChrononTransaction,
-  type SaveDataV3,
+  type SaveDataV4,
 } from '../persistence/schema.ts';
 import type { GameStats } from '../types.ts';
 import {
@@ -35,6 +35,7 @@ export interface RewardLineItem {
 export interface AtomicRunRewardSummary {
   readonly runId: string;
   readonly duplicate: boolean;
+  readonly persisted: boolean;
   readonly levelId: string;
   readonly victory: boolean;
   readonly starsEarned: number;
@@ -52,11 +53,13 @@ export interface AtomicRunRewardSummary {
 
 export interface DailyClaimResult {
   readonly claimed: boolean;
-  readonly reason: 'claimed' | 'already_claimed' | 'clock_rollback';
+  readonly reason: 'claimed' | 'already_claimed' | 'clock_rollback' | 'persistence_failed';
   readonly dateKey: string;
   readonly streak: number;
   readonly baseChronons: number;
   readonly streakBonusChronons: number;
+  readonly achievementChronons: number;
+  readonly unlockedAchievementIds: string[];
   readonly totalChronons: number;
   readonly balance: number;
 }
@@ -83,8 +86,15 @@ function assertPositiveInt(amount: number, label: string): number {
   return amount;
 }
 
+function hasTxId(save: SaveDataV4, txId: string): boolean {
+  return (
+    save.progression.economy.processedTxIds.includes(txId) ||
+    save.progression.economy.transactions.some((t) => t.id === txId)
+  );
+}
+
 function applyCreditInPlace(
-  save: SaveDataV3,
+  save: SaveDataV4,
   amount: number,
   reason: string,
   category: ChrononTransaction['category'],
@@ -93,11 +103,12 @@ function applyCreditInPlace(
 ): boolean {
   const safeAmt = assertPositiveInt(amount, 'Chronon credit');
   if (safeAmt === 0) return false;
-  if (save.progression.economy.transactions.some((t) => t.id === txId)) return false;
+  if (hasTxId(save, txId)) return false;
 
   const current = save.progression.wallet.chronons ?? 0;
   const next = Math.min(Number.MAX_SAFE_INTEGER, current + safeAmt);
   save.progression.wallet.chronons = next;
+  save.progression.economy.processedTxIds.push(txId);
   save.progression.economy.transactions = [
     {
       id: txId,
@@ -131,11 +142,12 @@ export function creditChronons(
 ): number {
   const safeAmt = assertPositiveInt(amount, 'creditChronons amount');
   const nowIso = new Date().toISOString();
-  const nextSave = updateUnifiedSave((cur) => {
+  const prevBalance = getChrononBalance(storage);
+  const res = tryUpdateUnifiedSave((cur) => {
     applyCreditInPlace(cur, safeAmt, reason, category, txId, nowIso);
     return cur;
   }, storage);
-  return nextSave.progression.wallet.chronons ?? 0;
+  return res.ok ? (res.save.progression.wallet.chronons ?? 0) : prevBalance;
 }
 
 export function spendChronons(
@@ -143,26 +155,31 @@ export function spendChronons(
   reason: string,
   txId = `spend-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   storage?: StorageLike | null
-): { ok: boolean; balance: number } {
+): { ok: boolean; balance: number; reason?: 'insufficient_funds' | 'persistence_failed' } {
   const safeAmt = assertPositiveInt(amount, 'spendChronons amount');
   const nowIso = new Date().toISOString();
-  let ok = false;
-  const nextSave = updateUnifiedSave((cur) => {
+  const prevBalance = getChrononBalance(storage);
+  let canSpend = false;
+  let duplicate = false;
+
+  const res = tryUpdateUnifiedSave((cur) => {
     const bal = cur.progression.wallet.chronons ?? 0;
     if (safeAmt === 0) {
-      ok = true;
+      canSpend = true;
+      return cur;
+    }
+    if (hasTxId(cur, txId)) {
+      canSpend = true;
+      duplicate = true;
       return cur;
     }
     if (bal < safeAmt) {
-      ok = false;
-      return cur;
-    }
-    if (cur.progression.economy.transactions.some((t) => t.id === txId)) {
-      ok = true;
+      canSpend = false;
       return cur;
     }
     const nextBal = bal - safeAmt;
     cur.progression.wallet.chronons = nextBal;
+    cur.progression.economy.processedTxIds.push(txId);
     cur.progression.economy.transactions = [
       {
         id: txId,
@@ -174,10 +191,17 @@ export function spendChronons(
       },
       ...cur.progression.economy.transactions,
     ].slice(0, 60);
-    ok = true;
+    canSpend = true;
     return cur;
   }, storage);
-  return { ok, balance: nextSave.progression.wallet.chronons ?? 0 };
+
+  if (!canSpend) {
+    return { ok: false, balance: prevBalance, reason: 'insufficient_funds' };
+  }
+  if (!duplicate && !res.ok) {
+    return { ok: false, balance: prevBalance, reason: 'persistence_failed' };
+  }
+  return { ok: true, balance: res.save.progression.wallet.chronons ?? 0 };
 }
 
 export function getDailyLoginStatus(now: Date = new Date(), storage?: StorageLike | null): {
@@ -207,9 +231,11 @@ export function claimDailyLoginReward(
 ): DailyClaimResult {
   const today = toLocalDateKey(now);
   const nowIso = now.toISOString();
+  const prevBalance = getChrononBalance(storage);
+  const prevStreak = loadUnifiedSave(storage).progression.dailyLogin.streak;
   let result!: DailyClaimResult;
 
-  updateUnifiedSave((cur) => {
+  const writeRes = tryUpdateUnifiedSave((cur) => {
     const dl = cur.progression.dailyLogin;
     if (dl.lastClaimDateKey) {
       const diff = diffDaysBetweenKeys(dl.lastClaimDateKey, today);
@@ -221,6 +247,8 @@ export function claimDailyLoginReward(
           streak: dl.streak,
           baseChronons: 0,
           streakBonusChronons: 0,
+          achievementChronons: 0,
+          unlockedAchievementIds: [],
           totalChronons: 0,
           balance: cur.progression.wallet.chronons ?? 0,
         };
@@ -234,6 +262,8 @@ export function claimDailyLoginReward(
           streak: dl.streak,
           baseChronons: 0,
           streakBonusChronons: 0,
+          achievementChronons: 0,
+          unlockedAchievementIds: [],
           totalChronons: 0,
           balance: cur.progression.wallet.chronons ?? 0,
         };
@@ -264,7 +294,8 @@ export function claimDailyLoginReward(
       );
     }
 
-    // Also evaluate streak achievement atomically.
+    let achievementChronons = 0;
+    const unlockedAchievementIds: string[] = [];
     for (const ach of ACHIEVEMENTS) {
       if (cur.progression.unlockedAchievementIds.includes(ach.id)) continue;
       if (
@@ -278,7 +309,10 @@ export function claimDailyLoginReward(
         })
       ) {
         cur.progression.unlockedAchievementIds.push(ach.id);
-        applyCreditInPlace(cur, ach.rewardChronons, `Achievement: ${ach.name}`, 'achievement', `ach-${ach.id}`, nowIso);
+        if (applyCreditInPlace(cur, ach.rewardChronons, `Achievement: ${ach.name}`, 'achievement', `ach-${ach.id}`, nowIso)) {
+          achievementChronons += ach.rewardChronons;
+          unlockedAchievementIds.push(ach.id);
+        }
       }
     }
 
@@ -289,19 +323,35 @@ export function claimDailyLoginReward(
       streak: dl.streak,
       baseChronons: base,
       streakBonusChronons: bonus,
-      totalChronons: base + bonus,
+      achievementChronons,
+      unlockedAchievementIds,
+      totalChronons: base + bonus + achievementChronons,
       balance: cur.progression.wallet.chronons ?? 0,
     };
     return cur;
   }, storage);
 
+  if (result.claimed && !writeRes.ok) {
+    return {
+      claimed: false,
+      reason: 'persistence_failed',
+      dateKey: today,
+      streak: prevStreak,
+      baseChronons: 0,
+      streakBonusChronons: 0,
+      achievementChronons: 0,
+      unlockedAchievementIds: [],
+      totalChronons: 0,
+      balance: prevBalance,
+    };
+  }
   return result;
 }
 
 /**
  * Atomically updates player profile stats, level/Classic records, stars, unlocks,
  * chapter milestones, achievements, and Chronon rewards for a completed run.
- * Strictly idempotent on `runId` to prevent duplicate rewards or replay farming.
+ * Never reports awarded Chronons if persistence fails.
  */
 export function applyRunCompletionAtomic(
   runId: string,
@@ -312,14 +362,15 @@ export function applyRunCompletionAtomic(
   now: Date = new Date()
 ): AtomicRunRewardSummary {
   const nowIso = now.toISOString();
+  const prevBalance = getChrononBalance(storage);
   let summary!: AtomicRunRewardSummary;
 
-  updateUnifiedSave((cur) => {
-    // Idempotency guard: never double-apply the same runId.
+  const writeRes = tryUpdateUnifiedSave((cur) => {
     if (cur.progression.economy.processedRunIds.includes(runId)) {
       summary = {
         runId,
         duplicate: true,
+        persisted: true,
         levelId: level.id,
         victory,
         starsEarned: 0,
@@ -338,16 +389,12 @@ export function applyRunCompletionAtomic(
     }
 
     cur.progression.economy.processedRunIds.push(runId);
-    if (cur.progression.economy.processedRunIds.length > 200) {
-      cur.progression.economy.processedRunIds = cur.progression.economy.processedRunIds.slice(-200);
-    }
 
     const lineItems: RewardLineItem[] = [];
     const unlockedAchievementIds: string[] = [];
     const claimedMilestoneIds: string[] = [];
     let totalAwarded = 0;
 
-    // 1. Update lifetime player profile stats
     const p = cur.progression.profile;
     p.runsPlayed += 1;
     if (victory) p.victories += 1;
@@ -372,7 +419,7 @@ export function applyRunCompletionAtomic(
       isNewBestScore = stats.score > prev.bestScore && stats.score > 0;
       const attemptCount = Math.max(1, prev.attempts);
 
-      const nextRecord = {
+      cur.progression.levelRecords[level.id] = {
         attempts: attemptCount,
         victories: prev.victories + (victory ? 1 : 0),
         bestScore: Math.max(prev.bestScore, stats.score),
@@ -385,7 +432,6 @@ export function applyRunCompletionAtomic(
         completed: prev.completed || victory,
         lastPlayedIso: nowIso,
       };
-      cur.progression.levelRecords[level.id] = nextRecord;
 
       const unlocked = new Set<string>(cur.progression.unlockedLevelIds);
       const firstIds = getAllCampaignLevelIds();
@@ -403,7 +449,6 @@ export function applyRunCompletionAtomic(
           }
         }
 
-        // Incremental star-upgrade bonuses (only for newly gained stars, never farmed on replay)
         if (starsEarned > prevBestStars) {
           newStarsGained = starsEarned - prevBestStars;
           for (let st = prevBestStars + 1; st <= starsEarned; st++) {
@@ -431,7 +476,6 @@ export function applyRunCompletionAtomic(
       cur.progression.completedLevelIds = Array.from(completed);
       cur.progression.selectedLevelId = level.id;
     } else {
-      // Classic mode record kept completely separate from campaign records
       const prev = cur.progression.classicRecord;
       isNewBestScore = stats.score > prev.bestScore && stats.score > 0;
       cur.progression.classicRecord = {
@@ -449,7 +493,6 @@ export function applyRunCompletionAtomic(
       };
     }
 
-    // 2. Chapter milestones
     for (const ms of CHAPTER_MILESTONES) {
       if (cur.progression.economy.claimedRewardIds.includes(ms.id)) continue;
       const chLevels = getChapterLevels(ms.chapterId);
@@ -468,7 +511,6 @@ export function applyRunCompletionAtomic(
       }
     }
 
-    // 3. Achievements
     const achCtx = {
       profile: p,
       completedCampaignLevels: cur.progression.completedLevelIds.length,
@@ -489,7 +531,6 @@ export function applyRunCompletionAtomic(
       }
     }
 
-    // 4. XP gain
     const xpGained =
       stats.shardsCollectedTotal * REWARD_CONFIG.xp.perShard +
       stats.timelinesSurvived * REWARD_CONFIG.xp.perTimelineCleared +
@@ -500,6 +541,7 @@ export function applyRunCompletionAtomic(
     summary = {
       runId,
       duplicate: false,
+      persisted: true,
       levelId: level.id,
       victory,
       starsEarned,
@@ -517,5 +559,16 @@ export function applyRunCompletionAtomic(
     return cur;
   }, storage);
 
+  if (!writeRes.ok && !summary.duplicate) {
+    return {
+      ...summary,
+      persisted: false,
+      totalChrononsAwarded: 0,
+      newBalance: prevBalance,
+      unlockedAchievementIds: [],
+      claimedMilestoneIds: [],
+      lineItems: [],
+    };
+  }
   return summary;
 }
