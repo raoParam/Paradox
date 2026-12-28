@@ -66,6 +66,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Run automated tests
+        run: npm test
+
       - name: Build production web bundle
         env:
           PARADOX_BUNDLE_ID: ${{ inputs.bundle_id }}
@@ -103,10 +106,14 @@ jobs:
           OTA_PRIVATE_KEY: ${{ secrets.OTA_PRIVATE_KEY }}
           OTA_PUBLIC_KEY: ${{ secrets.OTA_PUBLIC_KEY }}
           PARADOX_BUNDLE_ID: ${{ inputs.bundle_id }}
-          MIN_NATIVE_VERSION_CODE: ${{ inputs.min_native_version_code || '1' }}
+          INPUT_MIN_NATIVE: ${{ inputs.min_native_version_code }}
           MAX_NATIVE_VERSION_CODE: ${{ inputs.max_native_version_code || '' }}
-          OTA_RELEASE_NOTES: ${{ inputs.notes || '' }}
+          INPUT_NOTES: ${{ inputs.notes }}
         run: |
+          META_MIN=$(jq -r '.minNativeVersionCode // 1' release-meta.json 2>/dev/null || echo '1')
+          META_NOTES=$(jq -r '.releaseNotes // ""' release-meta.json 2>/dev/null || echo '')
+          export MIN_NATIVE_VERSION_CODE="${INPUT_MIN_NATIVE:-$META_MIN}"
+          export OTA_RELEASE_NOTES="${INPUT_NOTES:-$META_NOTES}"
           node scripts/build-ota-bundle.mjs \
             --dist dist \
             --out ota-out \

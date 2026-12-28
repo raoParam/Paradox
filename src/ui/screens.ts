@@ -11,14 +11,41 @@ import type {
 } from '../game/types.ts';
 import { ABILITY_ICONS, ANOMALY_ICONS, UI_ICONS } from './icons.ts';
 import { renderGuideMarkup, renderGuideSection, type GuideTabId } from './guide.ts';
+import { renderCampaignMapInto } from './campaignMap.ts';
+import { renderProfileScreenInto } from './profileScreen.ts';
+import { renderStoreScreenInto } from './storeScreen.ts';
+import { getActiveSeasonalEvents } from '../game/content/events.ts';
+import {
+  generateDailyChallenge,
+  isDailyChallengeClaimed,
+} from '../game/content/dailyChallenge.ts';
+import {
+  getAllCampaignLevelIds,
+  getNextCampaignLevel,
+  getTotalCampaignLevels,
+} from '../game/content/campaign.ts';
+import type { LevelConfig } from '../game/content/levels.ts';
+import { loadCampaignSnapshot } from '../game/progression/campaign.ts';
+import {
+  getChrononBalance,
+  getDailyLoginStatus,
+  type AtomicRunRewardSummary,
+} from '../game/progression/economy.ts';
 
 export interface ScreensActions {
   onPlay: () => void;
+  onStartLevel: (level: LevelConfig) => void;
+  onStartClassic: () => void;
+  onNextLevel: (nextLevel: LevelConfig) => void;
+  getActiveLevel: () => LevelConfig;
+  getLastRewardSummary: () => AtomicRunRewardSummary | null;
+  onCosmeticsChanged: () => void;
   onPause: () => void;
   onResume: () => void;
   onRestart: () => void;
   onMenu: () => void;
   onChooseAbility: (abilityId: AbilityId) => void;
+  onChooseCursedAbility?: (cursedId: string) => void;
   onSettingsChange: (next: GameSettings) => void;
   onCustomizeControls: () => void;
   onOpenInGameSettings: () => void;
@@ -136,7 +163,8 @@ export function createScreens(actions: ScreensActions): ScreensView {
   const anomalyEl = hud.querySelector<HTMLElement>('[data-anomaly]')!;
   const comboEl = hud.querySelector<HTMLElement>('[data-combo]')!;
   const passivesEl = hud.querySelector<HTMLElement>('[data-passives]')!;
-  const pipEls = Array.from(hud.querySelectorAll<HTMLElement>('[data-pip]'));
+  const shardsContainer = hud.querySelector<HTMLElement>('.hud-shards')!;
+  let pipEls = Array.from(shardsContainer.querySelectorAll<HTMLElement>('[data-pip]'));
   const hudFullscreenBtn = hud.querySelector<HTMLButtonElement>('[data-hud-fullscreen]');
   hud.querySelector<HTMLButtonElement>('[data-pause]')!.addEventListener('click', actions.onPause);
   hud.querySelector<HTMLButtonElement>('[data-hud-settings]')!.addEventListener('click', actions.onOpenInGameSettings);
@@ -145,7 +173,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
   const overlay = document.createElement('div');
   overlay.className = 'overlay lobby-mode';
 
-  let currentModal: 'main' | 'howto' | 'scores' | 'settings' = 'main';
+  let currentModal: 'main' | 'campaign' | 'store' | 'collection' | 'profile' | 'howto' | 'scores' | 'settings' = 'main';
   let settingsOrigin: 'main' | 'paused' = 'main';
   let lastSnapshot: HudSnapshot | null = null;
   let lastAnomalyId = '';
@@ -269,9 +297,12 @@ export function createScreens(actions: ScreensActions): ScreensView {
           </div>
 
           <div class="hero-stats stagger-3">
-            <div class="hero-stat"><strong class="t-em">06</strong><span>TIMELINES</span></div>
+            <div class="hero-stat"><strong class="t-em">${String(loadCampaignSnapshot().completedLevelIds.filter((id) => getAllCampaignLevelIds().includes(id)).length).padStart(2, '0')}/${getTotalCampaignLevels()}</strong><span>CAMPAIGN</span></div>
             <span class="hero-stat-sep" aria-hidden="true"></span>
-            <div class="hero-stat"><strong class="t-am">90s</strong><span>LOOP</span></div>
+            <button class="hero-stat hero-stat-btn" type="button" data-action="profile-pill" aria-label="Open Profile and Chronons Wallet">
+              <strong class="t-am">${getChrononBalance().toLocaleString()} CR${getDailyLoginStatus().canClaim ? ' •' : ''}</strong>
+              <span>${getDailyLoginStatus().canClaim ? 'DAILY READY' : 'CHRONONS'}</span>
+            </button>
             ${
               bestScore > 0
                 ? `<span class="hero-stat-sep" aria-hidden="true"></span>
@@ -290,6 +321,21 @@ export function createScreens(actions: ScreensActions): ScreensView {
             </button>
 
             <nav class="arcade-nav" aria-label="Main Menu">
+              <button class="arcade-nav-item" type="button" data-action="campaign">
+                ${UI_ICONS.echo(15)}<span>CAMPAIGN</span>
+              </button>
+              <button class="arcade-nav-item" type="button" data-action="classic">
+                ${UI_ICONS.bolt(15)}<span>CLASSIC</span>
+              </button>
+              <button class="arcade-nav-item" type="button" data-action="store">
+                ${UI_ICONS.play(13)}<span>STORE</span>
+              </button>
+              <button class="arcade-nav-item" type="button" data-action="collection">
+                ${UI_ICONS.shield(15)}<span>COLLECTION</span>
+              </button>
+              <button class="arcade-nav-item" type="button" data-action="profile">
+                ${UI_ICONS.scores(15)}<span>PROFILE</span>
+              </button>
               <button class="arcade-nav-item" type="button" data-action="howto">
                 ${UI_ICONS.guide(15)}<span>GUIDE</span>
               </button>
@@ -300,6 +346,30 @@ export function createScreens(actions: ScreensActions): ScreensView {
                 ${UI_ICONS.settings(15)}<span>CONFIG</span>
               </button>
             </nav>
+
+            ${(() => {
+              const activeEv = getActiveSeasonalEvents()[0] ?? null;
+              const daily = generateDailyChallenge();
+              const dailyDone = isDailyChallengeClaimed(daily.dateKey);
+              return `
+                <div class="lobby-cards-strip">
+                  <button class="lobby-mini-card" type="button" data-action="daily-challenge" style="--mc-accent:#fbbf24">
+                    <span>DAILY · ${escapeHtml(daily.dateKey.slice(5))}</span>
+                    <strong>${escapeHtml(daily.title)}</strong>
+                    <small>${dailyDone ? 'COMPLETED' : `+${daily.rewardChronons} CR · +${daily.rewardXp} XP`}</small>
+                  </button>
+                  ${
+                    activeEv
+                      ? `<button class="lobby-mini-card" type="button" data-action="seasonal-event" style="--mc-accent:${activeEv.accent}">
+                          <span>EVENT · LIVE</span>
+                          <strong>${escapeHtml(activeEv.name)}</strong>
+                          <small>${escapeHtml(activeEv.featuredAnomalyId.replace('_', ' ').toUpperCase())}</small>
+                        </button>`
+                      : ''
+                  }
+                </div>
+              `;
+            })()}
           </div>
         </div>
 
@@ -340,6 +410,34 @@ export function createScreens(actions: ScreensActions): ScreensView {
       overlay.querySelector('[data-rotation-hint]')?.remove();
     });
     overlay.querySelector('[data-action="play"]')?.addEventListener('click', actions.onPlay);
+    overlay.querySelector('[data-action="daily-challenge"]')?.addEventListener('click', () => {
+      actions.onStartLevel(generateDailyChallenge().levelConfig);
+    });
+    overlay.querySelector('[data-action="seasonal-event"]')?.addEventListener('click', () => {
+      const ev = getActiveSeasonalEvents()[0];
+      if (ev) actions.onStartLevel(ev.levelConfig);
+    });
+    overlay.querySelector('[data-action="campaign"]')?.addEventListener('click', () => {
+      currentModal = 'campaign';
+      swapView(renderCampaignMap);
+    });
+    overlay.querySelector('[data-action="classic"]')?.addEventListener('click', actions.onStartClassic);
+    overlay.querySelector('[data-action="store"]')?.addEventListener('click', () => {
+      currentModal = 'store';
+      swapView(() => renderStore('store'));
+    });
+    overlay.querySelector('[data-action="collection"]')?.addEventListener('click', () => {
+      currentModal = 'collection';
+      swapView(() => renderStore('collection'));
+    });
+    overlay.querySelector('[data-action="profile"]')?.addEventListener('click', () => {
+      currentModal = 'profile';
+      swapView(renderProfile);
+    });
+    overlay.querySelector('[data-action="profile-pill"]')?.addEventListener('click', () => {
+      currentModal = 'profile';
+      swapView(renderProfile);
+    });
     overlay.querySelector('[data-action="howto"]')?.addEventListener('click', () => {
       currentModal = 'howto';
       swapView(renderHowTo);
@@ -357,6 +455,48 @@ export function createScreens(actions: ScreensActions): ScreensView {
       if (actions.getLobbyDemoState().hasSaved) {
         actions.onToggleLobbyDemoMode();
       }
+    });
+  };
+
+  const renderStore = (mode: 'store' | 'collection') => {
+    overlay.className = 'overlay modal-mode';
+    replayChipEl = null;
+    renderStoreScreenInto(overlay, mode, {
+      onBack: () => {
+        currentModal = 'main';
+        swapView(renderMainMenu);
+      },
+      onCosmeticsChanged: () => actions.onCosmeticsChanged(),
+    });
+  };
+
+  const renderProfile = () => {
+    overlay.className = 'overlay modal-mode';
+    replayChipEl = null;
+    renderProfileScreenInto(overlay, {
+      onBack: () => {
+        currentModal = 'main';
+        swapView(renderMainMenu);
+      },
+    });
+  };
+
+  const renderCampaignMap = (selectedLevelId?: string) => {
+    overlay.className = 'overlay modal-mode';
+    replayChipEl = null;
+    renderCampaignMapInto(overlay, selectedLevelId, {
+      onBack: () => {
+        currentModal = 'main';
+        swapView(renderMainMenu);
+      },
+      onStartLevel: (level) => {
+        currentModal = 'main';
+        actions.onStartLevel(level);
+      },
+      onStartClassic: () => {
+        currentModal = 'main';
+        actions.onStartClassic();
+      },
     });
   };
 
@@ -411,7 +551,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
             <span class="ledger-rank">0${idx + 1}</span>
             <div class="ledger-meta">
               <strong>${entry.score} <small>PTS</small></strong>
-              <span>T${entry.timelinesSurvived}/6 · ${entry.totalTimeSec.toFixed(1)}s · ${entry.shardsCollected} shards · ${escapeHtml(formatDate(entry.dateIso))}</span>
+              <span>${entry.levelName ? `${escapeHtml(entry.levelName.toUpperCase())} · ` : ''}T${entry.timelinesSurvived}/${entry.totalTimelines ?? 6} · ${entry.totalTimeSec.toFixed(1)}s · ${entry.shardsCollected} shards · ${escapeHtml(formatDate(entry.dateIso))}</span>
             </div>
             <span class="ledger-state ${entry.victory ? 'win' : ''}">${entry.victory ? 'WIN' : 'LOST'}</span>
           </div>`
@@ -594,6 +734,27 @@ export function createScreens(actions: ScreensActions): ScreensView {
       )
       .join('');
 
+    const cursedHtml = (snap.cursedChoices ?? [])
+      .map(
+        (c, i) => `
+      <button
+        class="draft-card cursed-card"
+        type="button"
+        data-cursed="${escapeHtml(c.id)}"
+        style="--card-accent: ${escapeHtml(c.accent)}; --d:${snap.abilityChoices.length + i}"
+      >
+        <div class="draft-top">
+          <span class="draft-tag">CURSED · ${escapeHtml(c.kind.toUpperCase())}</span>
+        </div>
+        <div class="draft-name">${escapeHtml(c.name)}</div>
+        <p class="draft-desc">${escapeHtml(c.effectText)}</p>
+        <div class="draft-foot">
+          <span class="draft-tradeoff">${escapeHtml(c.drawbackText)}</span>
+        </div>
+      </button>`
+      )
+      .join('');
+
     const slotNote = snap.activeAbilityName
       ? `Active slot: <strong>${escapeHtml(snap.activeAbilityName)}</strong> · picking another ACTIVE replaces it`
       : `Select an upgrade before Timeline 0${snap.timeline + 1}`;
@@ -605,7 +766,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
           <h2>CHOOSE ABILITY</h2>
           <p class="blade-note">${slotNote}</p>
         </div>
-        <div class="draft-grid">${cardsHtml}</div>
+        <div class="draft-grid">${cardsHtml}${cursedHtml}</div>
       </div>
     `;
 
@@ -616,6 +777,15 @@ export function createScreens(actions: ScreensActions): ScreensView {
         btn.classList.add('selected');
         const delay = isMotionReduced() ? 20 : 170;
         window.setTimeout(() => actions.onChooseAbility(id), delay);
+      });
+    });
+    overlay.querySelectorAll<HTMLButtonElement>('[data-cursed]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.cursed;
+        if (!id) return;
+        btn.classList.add('selected');
+        const delay = isMotionReduced() ? 20 : 170;
+        window.setTimeout(() => actions.onChooseCursedAbility?.(id), delay);
       });
     });
   };
@@ -655,8 +825,10 @@ export function createScreens(actions: ScreensActions): ScreensView {
     overlay.className = `overlay modal-mode end-mode ${victory ? 'end-win' : 'end-loss'}`;
     replayChipEl = null;
     const st = snap.stats;
+    const activeLvl = actions.getActiveLevel();
+    const nextLvl = victory && activeLvl.isCampaign ? getNextCampaignLevel(activeLvl.id) : null;
     const reasonText = victory
-      ? 'Loop severed. All six timelines survived against your past selves.'
+      ? `Loop severed. All ${snap.totalTimelines} timeline${snap.totalTimelines === 1 ? '' : 's'} survived against your past selves.`
       : st.endReason === 'missed_shards'
         ? `Timeline collapsed — ${st.shardsCollectedInTimeline}/${snap.shardsRequired} shards secured.`
         : 'Signal lost — HP reached zero.';
@@ -665,7 +837,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
       <div class="end-stage panel-enter">
         <div class="end-ring" aria-hidden="true"></div>
         <div class="end-head">
-          <span class="blade-kicker ${victory ? 't-em' : 't-cr'}">${victory ? 'LOOP BROKEN' : 'GAME OVER'}</span>
+          <span class="blade-kicker ${victory ? 't-em' : 't-cr'}">${victory ? 'LOOP BROKEN' : 'GAME OVER'}${activeLvl.name ? ` · ${escapeHtml(activeLvl.name.toUpperCase())}` : ''}</span>
           <h2 class="end-title">${victory ? 'VICTORY' : 'PARADOX'}</h2>
           ${st.newHighScore ? `<span class="new-best-pill">NEW HIGH SCORE</span>` : ''}
           <p class="blade-note">${reasonText}</p>
@@ -675,6 +847,33 @@ export function createScreens(actions: ScreensActions): ScreensView {
           <strong>${st.score}</strong>
           <span>FINAL SCORE</span>
         </div>
+
+        ${(() => {
+          const reward = actions.getLastRewardSummary();
+          if (!reward) return '';
+          const starsHtml =
+            activeLvl.isCampaign && victory
+              ? `<div class="end-stars" aria-label="${reward.starsEarned} of 3 stars">
+                  ${Array.from({ length: 3 }, (_, i) => `<span class="cmp-star${i < reward.starsEarned ? ' on' : ''}" style="--si:${i}">★</span>`).join('')}
+                </div>`
+              : '';
+          const itemsHtml = reward.lineItems
+            .map(
+              (item, idx) =>
+                `<div class="end-rw-row" style="--ri:${idx}"><span>${escapeHtml(item.label)}</span><strong>+${item.amount} CR</strong></div>`
+            )
+            .join('');
+          return `
+            <div class="end-rewards">
+              ${starsHtml}
+              ${itemsHtml}
+              <div class="end-rw-total">
+                <span>+${reward.xpGained} XP</span>
+                <strong>${reward.totalChrononsAwarded > 0 ? `+${reward.totalChrononsAwarded} CR · ` : ''}BAL ${reward.newBalance.toLocaleString()} CR</strong>
+              </div>
+            </div>
+          `;
+        })()}
 
         <div class="end-metrics">
           <div><span>TIMELINES</span><strong>${st.timelinesSurvived}/${snap.totalTimelines}</strong></div>
@@ -686,15 +885,31 @@ export function createScreens(actions: ScreensActions): ScreensView {
         </div>
 
         <div class="blade-actions-row end-actions">
-          <button class="arcade-play compact" type="button" data-action="restart">
-            <span class="arcade-play-glow" aria-hidden="true"></span>
-            <span class="arcade-play-core">${UI_ICONS.restart(14)}<span>PLAY AGAIN</span></span>
-          </button>
+          ${
+            nextLvl
+              ? `<button class="arcade-play compact" type="button" data-action="next-level">
+                  <span class="arcade-play-glow" aria-hidden="true"></span>
+                  <span class="arcade-play-core">${UI_ICONS.play(13)}<span>NEXT LEVEL</span></span>
+                </button>`
+              : `<button class="arcade-play compact" type="button" data-action="restart">
+                  <span class="arcade-play-glow" aria-hidden="true"></span>
+                  <span class="arcade-play-core">${UI_ICONS.restart(14)}<span>${victory ? 'PLAY AGAIN' : 'RETRY'}</span></span>
+                </button>`
+          }
+          ${nextLvl ? `<button class="blade-cta" type="button" data-action="restart">RETRY</button>` : ''}
+          ${activeLvl.isCampaign ? `<button class="blade-cta" type="button" data-action="campaign-map">MAP</button>` : ''}
           <button class="blade-cta" type="button" data-action="menu">LOBBY</button>
         </div>
       </div>
     `;
+    if (nextLvl) {
+      overlay.querySelector('[data-action="next-level"]')?.addEventListener('click', () => actions.onNextLevel(nextLvl));
+    }
     overlay.querySelector('[data-action="restart"]')?.addEventListener('click', actions.onRestart);
+    overlay.querySelector('[data-action="campaign-map"]')?.addEventListener('click', () => {
+      currentModal = 'campaign';
+      swapView(() => renderCampaignMap(nextLvl?.id ?? activeLvl.id));
+    });
     overlay.querySelector('[data-action="menu"]')?.addEventListener('click', actions.onMenu);
   };
 
@@ -720,18 +935,27 @@ export function createScreens(actions: ScreensActions): ScreensView {
     },
     updateHud(snap: HudSnapshot) {
       lastSnapshot = snap;
-      const hpPct = Math.max(0, Math.min(100, (snap.hp / snap.maxHp) * 100));
-      const lowHp = snap.hp <= 30;
+      const hpPct = Math.max(0, Math.min(100, (snap.hp / Math.max(1, snap.maxHp)) * 100));
+      const lowHp = hpPct <= 30;
       hpFill.style.width = `${hpPct}%`;
       hpFill.classList.toggle('low', lowHp);
       hpMeta.classList.toggle('low', lowHp);
       hpText.textContent = `${snap.hp}`;
 
-      timelineEl.textContent = `T0${snap.timeline}/0${snap.totalTimelines}`;
+      const curT = String(snap.timeline).padStart(2, '0');
+      const totT = String(snap.totalTimelines).padStart(2, '0');
+      timelineEl.textContent = `T${curT}/${totT}`;
       timerEl.textContent = formatTime(snap.timeRemainingSec);
       timerEl.classList.toggle('urgent', snap.timeRemainingSec <= 4 && snap.screen === 'playing');
       scoreEl.textContent = `${snap.score}`;
 
+      if (pipEls.length !== snap.shardsRequired) {
+        shardsContainer.innerHTML = Array.from(
+          { length: Math.max(0, snap.shardsRequired) },
+          (_, i) => `<span class="shard-pip" data-pip="${i}"></span>`
+        ).join('');
+        pipEls = Array.from(shardsContainer.querySelectorAll<HTMLElement>('[data-pip]'));
+      }
       for (let i = 0; i < pipEls.length; i++) {
         pipEls[i].classList.toggle('filled', i < snap.shardsCollected);
       }
@@ -763,6 +987,13 @@ export function createScreens(actions: ScreensActions): ScreensView {
       if (hasRef) passiveTags.push(snap.reflectReady ? 'REF' : 'REF…');
       if (snap.timeFrozen) passiveTags.push('FROZEN');
       if (snap.ghostActive) passiveTags.push('GHOST');
+      if (snap.cursedVulnerable) passiveTags.push('VULN +50%');
+      if (snap.lastChanceSecRemaining && snap.lastChanceSecRemaining > 0) {
+        passiveTags.push(`LAST ${Math.ceil(snap.lastChanceSecRemaining)}S`);
+      }
+      if (snap.bossActive) {
+        passiveTags.push(`BOSS ${snap.bossHp}/${snap.bossMaxHp} P${snap.bossPhase}`);
+      }
       if (passiveTags.length > 0) {
         passivesEl.classList.remove('hidden');
         passivesEl.textContent = passiveTags.join(' · ');
@@ -796,7 +1027,11 @@ export function createScreens(actions: ScreensActions): ScreensView {
       if (screen === 'menu') {
         settingsOrigin = 'main';
         swapView(() => {
-          if (currentModal === 'howto') renderHowTo();
+          if (currentModal === 'campaign') renderCampaignMap();
+          else if (currentModal === 'store') renderStore('store');
+          else if (currentModal === 'collection') renderStore('collection');
+          else if (currentModal === 'profile') renderProfile();
+          else if (currentModal === 'howto') renderHowTo();
           else if (currentModal === 'scores') renderHighScores();
           else if (currentModal === 'settings') renderSettings();
           else renderMainMenu();

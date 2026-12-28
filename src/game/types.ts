@@ -267,6 +267,9 @@ export interface HighScoreEntry {
   clonesDisabled: number;
   victory: boolean;
   dateIso: string;
+  levelId?: string;
+  levelName?: string;
+  totalTimelines?: number;
 }
 
 export interface GameStats {
@@ -311,6 +314,28 @@ export interface HudSnapshot {
   reflectReady: boolean;
   activeAnomaly: AnomalyAnnouncement | null;
   abilityChoices: AbilityCardOption[];
+  cursedChoices?: Array<{
+    id: string;
+    name: string;
+    kind: 'active' | 'passive';
+    accent: string;
+    effectText: string;
+    drawbackText: string;
+  }>;
+  cursedAbilityId?: string | null;
+  cursedAbilityName?: string;
+  cursedAbilityAccent?: string;
+  cursedCooldownRatio?: number;
+  cursedVulnerable?: boolean;
+  timeDebtAvailable?: boolean;
+  timeDebtUsesLeft?: number;
+  timeDebtHpCost?: number;
+  timeDebtBonusSec?: number;
+  lastChanceSecRemaining?: number;
+  bossActive?: boolean;
+  bossHp?: number;
+  bossMaxHp?: number;
+  bossPhase?: number;
   combo: number;
   activeClones: number;
   disabledClones: number;
@@ -320,6 +345,9 @@ export interface HudSnapshot {
   inTransition: boolean;
   countdownValue: number; // 3, 2, 1, or 0 when live
   score: number;
+  levelId?: string;
+  levelName?: string;
+  isCampaign?: boolean;
   stats: GameStats;
 }
 

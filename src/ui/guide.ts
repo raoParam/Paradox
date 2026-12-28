@@ -1,5 +1,6 @@
 import { ABILITY_REGISTRY, ALL_ABILITY_IDS, type AbilityDefinition } from '../game/abilities.ts';
 import { ANOMALY_REGISTRY, ALL_ANOMALY_IDS, type AnomalyDefinition } from '../game/anomalies.ts';
+import { CURSED_ABILITIES, FRACTURE_MECHANICS } from '../game/content/fracture.ts';
 import { GAME_CONFIG, type AbilityId, type AnomalyId } from '../game/types.ts';
 import { ABILITY_ICONS, ANOMALY_ICONS, UI_ICONS } from './icons.ts';
 
@@ -178,45 +179,79 @@ function buildAnomalyStats(def: AnomalyDefinition): string[] {
   return pills;
 }
 
-function renderBasicsSection(): string {
-  const totalSec = GAME_CONFIG.timelineDurationSec * GAME_CONFIG.totalTimelines;
+function renderBasicsSection(level: {
+  name: string;
+  isCampaign?: boolean;
+  player: { maxHp: number; spawnShieldTicks: number; hitInvulnTicks: number };
+  timeline: { totalTimelines: number; durationSec: number; shardsPerTimeline: number; comboWindowTicks: number };
+  echo: { contactDamage: number; attackDamage: number; stunTicks: number; nearMissCooldownTicks: number };
+  scoring: { perShard: number; perComboBonus: number; perNearMiss: number; perCloneStun: number; perTimelineClear: number; perVictoryHpBonus: number };
+} = {
+  name: 'Classic',
+  isCampaign: false,
+  player: { maxHp: GAME_CONFIG.playerMaxHp, spawnShieldTicks: GAME_CONFIG.spawnShieldTicks, hitInvulnTicks: GAME_CONFIG.hitInvulnTicks },
+  timeline: { totalTimelines: GAME_CONFIG.totalTimelines, durationSec: GAME_CONFIG.timelineDurationSec, shardsPerTimeline: GAME_CONFIG.shardsPerTimeline, comboWindowTicks: GAME_CONFIG.comboWindowTicks },
+  echo: { contactDamage: GAME_CONFIG.cloneContactDamage, attackDamage: GAME_CONFIG.cloneAttackDamage, stunTicks: GAME_CONFIG.cloneStunTicks, nearMissCooldownTicks: GAME_CONFIG.nearMissCooldownTicks },
+  scoring: { perShard: GAME_CONFIG.scorePerShard, perComboBonus: GAME_CONFIG.scorePerComboBonus, perNearMiss: GAME_CONFIG.scorePerNearMiss, perCloneStun: GAME_CONFIG.scorePerCloneStun, perTimelineClear: GAME_CONFIG.scorePerTimelineClear, perVictoryHpBonus: GAME_CONFIG.scorePerVictoryHpBonus },
+}): string {
+  const totalSec = level.timeline.durationSec * level.timeline.totalTimelines;
+  const s = level.timeline.shardsPerTimeline;
   return `
     <div class="guide-section">
       <div class="guide-block">
-        <h3>CORE LOOP</h3>
-        <p>Survive <strong>${GAME_CONFIG.totalTimelines} timelines</strong> (${totalSec}s total). Each timeline lasts <strong>${GAME_CONFIG.timelineDurationSec}s</strong> and spawns <strong>${GAME_CONFIG.shardsPerTimeline} amber energy shards</strong>. Collect all ${GAME_CONFIG.shardsPerTimeline} before the timer hits zero to clear the timeline and draft 1 of 3 ability cards.</p>
+        <h3>CORE LOOP — ${level.name.toUpperCase()}</h3>
+        <p>Survive <strong>${level.timeline.totalTimelines} timelines</strong> (${totalSec}s total). Each timeline lasts <strong>${level.timeline.durationSec}s</strong> and spawns <strong>${s} energy shard${s === 1 ? '' : 's'}</strong>. Collect all ${s} before the timer hits zero to clear the timeline${level.isCampaign ? '' : ' and draft 1 of 3 ability cards'}.</p>
+        <p style="margin-top:8px;opacity:0.86"><strong>Campaign (Chapter 1: Awakening)</strong> introduces timelines, shards, abilities, rectangular arenas, and anomalies progressively across 10 stages. <strong>Classic Mode</strong> preserves the original full-arena run.</p>
       </div>
 
       <div class="guide-grid-2">
         <div class="guide-stat-box">
           <span class="g-lbl t-em">VICTORY</span>
-          <p>Clear all ${GAME_CONFIG.totalTimelines} timelines with HP remaining. Remaining HP earns <strong>+${GAME_CONFIG.scorePerVictoryHpBonus} PTS/HP</strong>.</p>
+          <p>Clear all ${level.timeline.totalTimelines} timelines with HP remaining. Remaining HP earns <strong>+${level.scoring.perVictoryHpBonus} PTS/HP</strong>.</p>
         </div>
         <div class="guide-stat-box danger">
           <span class="g-lbl t-cr">DEFEAT</span>
-          <p>Lose all <strong>${GAME_CONFIG.playerMaxHp} HP</strong> or fail to collect <strong>${GAME_CONFIG.shardsPerTimeline} shards</strong> before the ${GAME_CONFIG.timelineDurationSec}s clock expires.</p>
+          <p>Lose all <strong>${level.player.maxHp} HP</strong> or fail to collect <strong>${s} shard${s === 1 ? '' : 's'}</strong> before the ${level.timeline.durationSec}s clock expires.</p>
         </div>
       </div>
 
       <div class="guide-block">
         <h3>HP, ECHOES &amp; HISTORICAL REPLAYS</h3>
         <ul class="brief-list">
-          <li><span class="brief-ico t-em">${UI_ICONS.shield(14)}</span><span><strong>Persistent ${GAME_CONFIG.playerMaxHp} HP:</strong> Damage carries between timelines. Brief spawn protection (${fmtSec(GAME_CONFIG.spawnShieldTicks)}) applies on every timeline start, plus ${fmtSec(GAME_CONFIG.hitInvulnTicks)} invulnerability after taking a hit.</span></li>
+          <li><span class="brief-ico t-em">${UI_ICONS.shield(14)}</span><span><strong>Persistent ${level.player.maxHp} HP:</strong> Damage carries between timelines. Brief spawn protection (${fmtSec(level.player.spawnShieldTicks)}) applies on every timeline start, plus ${fmtSec(level.player.hitInvulnTicks)} invulnerability after taking a hit.</span></li>
           <li><span class="brief-ico t-cr">${UI_ICONS.echo(15)}</span><span><strong>Deterministic Past Selves:</strong> Each echo replays your exact recorded path, dashes, pulses, and offensive abilities (Laser Beam / Time Bomb) using the <strong>original historical parameters</strong> captured when you fired them — never your newer upgrades.</span></li>
-          <li><span class="brief-ico t-am">${UI_ICONS.bolt(14)}</span><span><strong>Echo Damage &amp; Stuns:</strong> Contact deals <strong>${GAME_CONFIG.cloneContactDamage} DMG</strong> and echo attacks deal <strong>${GAME_CONFIG.cloneAttackDamage} DMG</strong>. Hitting an echo disables its damage for <strong>${fmtSec(GAME_CONFIG.cloneStunTicks)}</strong> without interrupting its recorded movement.</span></li>
+          <li><span class="brief-ico t-am">${UI_ICONS.bolt(14)}</span><span><strong>Echo Damage &amp; Stuns:</strong> Contact deals <strong>${level.echo.contactDamage} DMG</strong> and echo attacks deal <strong>${level.echo.attackDamage} DMG</strong>. Hitting an echo disables its damage for <strong>${fmtSec(level.echo.stunTicks)}</strong> without interrupting its recorded movement.</span></li>
         </ul>
       </div>
 
       <div class="guide-block">
         <h3>SCORING &amp; COMBOS</h3>
         <div class="guide-score-table">
-          <div><span>Shard Pickup</span><strong class="t-am">+${GAME_CONFIG.scorePerShard}</strong></div>
-          <div><span>Combo Bonus (${fmtSec(GAME_CONFIG.comboWindowTicks)} window)</span><strong class="t-am">+${GAME_CONFIG.scorePerComboBonus}</strong></div>
-          <div><span>Near-Miss (${fmtSec(GAME_CONFIG.nearMissCooldownTicks)} CD/echo)</span><strong class="t-em">+${GAME_CONFIG.scorePerNearMiss}</strong></div>
-          <div><span>Echo Stunned</span><strong class="t-em">+${GAME_CONFIG.scorePerCloneStun}</strong></div>
-          <div><span>Timeline Clear</span><strong class="t-em">+${GAME_CONFIG.scorePerTimelineClear}</strong></div>
-          <div><span>Victory HP Bonus</span><strong class="t-em">+${GAME_CONFIG.scorePerVictoryHpBonus}/HP</strong></div>
+          <div><span>Shard Pickup</span><strong class="t-am">+${level.scoring.perShard}</strong></div>
+          <div><span>Combo Bonus (${fmtSec(level.timeline.comboWindowTicks)} window)</span><strong class="t-am">+${level.scoring.perComboBonus}</strong></div>
+          <div><span>Near-Miss (${fmtSec(level.echo.nearMissCooldownTicks)} CD/echo)</span><strong class="t-em">+${level.scoring.perNearMiss}</strong></div>
+          <div><span>Echo Stunned</span><strong class="t-em">+${level.scoring.perCloneStun}</strong></div>
+          <div><span>Timeline Clear</span><strong class="t-em">+${level.scoring.perTimelineClear}</strong></div>
+          <div><span>Victory HP Bonus</span><strong class="t-em">+${level.scoring.perVictoryHpBonus}/HP</strong></div>
         </div>
+      </div>
+
+      <div class="guide-block">
+        <h3>REALITY FRACTURE (CHAPTER 2)</h3>
+        <ul class="brief-list">
+          ${FRACTURE_MECHANICS.map(
+            (m) => `<li><span class="brief-ico" style="color:${m.accent}">◆</span><span><strong>${m.name}:</strong> ${m.description}</span></li>`
+          ).join('')}
+        </ul>
+      </div>
+
+      <div class="guide-block">
+        <h3>CURSED ABILITIES</h3>
+        <ul class="brief-list">
+          ${CURSED_ABILITIES.map(
+            (c) => `<li><span class="brief-ico" style="color:${c.accent}">✦</span><span><strong>${c.name} (${c.kind.toUpperCase()}):</strong> ${c.effectText} <em style="color:#fb7185">Drawback: ${c.drawbackText}</em></span></li>`
+          ).join('')}
+        </ul>
       </div>
 
       <div class="guide-block">

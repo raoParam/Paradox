@@ -1,6 +1,9 @@
 import type { AnomalyDefinition } from './anomalies.ts';
+import type { CosmeticItemDef, ShipShapeMeta } from './content/cosmetics.ts';
+import { BASELINE_LEVEL_CONFIG, type ArenaThemeConfig, type LevelConfig } from './content/levels.ts';
+import type { EchoFusionTelegraph, ParadoxBossEntity } from './fractureRuntime.ts';
+import { getEquippedCosmeticDef } from './progression/cosmetics.ts';
 import {
-  GAME_CONFIG,
   type CloneEntity,
   type EnergyShard,
   type EnergyWave,
@@ -14,6 +17,99 @@ import {
   type TimeBombEntity,
   type Vec2,
 } from './types.ts';
+
+export function drawShipGeometry(
+  ctx: CanvasRenderingContext2D,
+  kind: ShipShapeMeta['kind'],
+  r: number,
+  fill: string,
+  stroke: string,
+  core: string
+): void {
+  ctx.beginPath();
+  switch (kind) {
+    case 'delta_wing':
+      ctx.moveTo(r * 1.18, 0);
+      ctx.lineTo(-r * 0.72, -r * 1.08);
+      ctx.lineTo(-r * 0.42, -r * 0.25);
+      ctx.lineTo(-r * 0.85, 0);
+      ctx.lineTo(-r * 0.42, r * 0.25);
+      ctx.lineTo(-r * 0.72, r * 1.08);
+      break;
+    case 'interceptor':
+      ctx.moveTo(r * 1.28, -r * 0.24);
+      ctx.lineTo(r * 0.52, -r * 0.28);
+      ctx.lineTo(-r * 0.78, -r * 0.92);
+      ctx.lineTo(-r * 0.38, 0);
+      ctx.lineTo(-r * 0.78, r * 0.92);
+      ctx.lineTo(r * 0.52, r * 0.28);
+      ctx.lineTo(r * 1.28, r * 0.24);
+      ctx.lineTo(r * 0.86, 0);
+      break;
+    case 'crane':
+      ctx.moveTo(r * 1.3, 0);
+      ctx.lineTo(r * 0.15, -r * 0.38);
+      ctx.lineTo(-r * 0.32, -r * 1.12);
+      ctx.lineTo(-r * 0.46, -r * 0.28);
+      ctx.lineTo(-r * 0.96, 0);
+      ctx.lineTo(-r * 0.46, r * 0.28);
+      ctx.lineTo(-r * 0.32, r * 1.12);
+      ctx.lineTo(r * 0.15, r * 0.38);
+      break;
+    case 'void_dart':
+      ctx.moveTo(r * 1.38, 0);
+      ctx.lineTo(-r * 0.2, -r * 0.42);
+      ctx.lineTo(-r * 0.94, -r * 0.62);
+      ctx.lineTo(-r * 0.52, 0);
+      ctx.lineTo(-r * 0.94, r * 0.62);
+      ctx.lineTo(-r * 0.2, r * 0.42);
+      break;
+    case 'chrono_prism':
+      ctx.moveTo(r * 1.2, 0);
+      ctx.lineTo(0, -r * 0.86);
+      ctx.lineTo(-r * 0.92, 0);
+      ctx.lineTo(0, r * 0.86);
+      break;
+    case 'solar_kite':
+      ctx.moveTo(r * 1.25, 0);
+      ctx.lineTo(r * 0.12, -r * 0.98);
+      ctx.lineTo(-r * 0.85, -r * 0.38);
+      ctx.lineTo(-r * 0.6, 0);
+      ctx.lineTo(-r * 0.85, r * 0.38);
+      ctx.lineTo(r * 0.12, r * 0.98);
+      break;
+    case 'sovereign':
+      ctx.moveTo(r * 1.32, 0);
+      ctx.lineTo(r * 0.45, -r * 0.46);
+      ctx.lineTo(r * 0.08, -r * 1.05);
+      ctx.lineTo(-r * 0.52, -r * 0.52);
+      ctx.lineTo(-r * 0.95, -r * 0.72);
+      ctx.lineTo(-r * 0.56, 0);
+      ctx.lineTo(-r * 0.95, r * 0.72);
+      ctx.lineTo(-r * 0.52, r * 0.52);
+      ctx.lineTo(r * 0.08, r * 1.05);
+      ctx.lineTo(r * 0.45, r * 0.46);
+      break;
+    case 'paper_plane':
+    default:
+      ctx.moveTo(r * 1.24, 0);
+      ctx.lineTo(-r * 0.76, -r * 0.86);
+      ctx.lineTo(-r * 0.36, 0);
+      ctx.lineTo(-r * 0.76, r * 0.86);
+      break;
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(r * 0.14, 0, 3.6, 0, Math.PI * 2);
+  ctx.fillStyle = core;
+  ctx.fill();
+}
 
 export interface RenderState {
   player: PlayerEntity;
@@ -41,6 +137,10 @@ export interface RenderState {
   flashAlpha: number;
   flashColor: string;
   isMenuBackdrop: boolean;
+  level?: LevelConfig;
+  secondaryAnomaly?: AnomalyDefinition | null;
+  fusionTelegraph?: EchoFusionTelegraph | null;
+  boss?: ParadoxBossEntity | null;
   settings: GameSettings;
 }
 
@@ -59,17 +159,58 @@ const COLORS = {
   shardCore: '#fef3c7',
 };
 
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return hex;
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return hex;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export class ArenaRenderer {
   private ctx: CanvasRenderingContext2D;
   private width = 1;
   private height = 1;
   private dpr = 1;
+  private level: LevelConfig = BASELINE_LEVEL_CONFIG;
+  private equippedShip: CosmeticItemDef;
+  private equippedTheme: CosmeticItemDef;
+  private equippedTrail: CosmeticItemDef;
+  private equippedPulse: CosmeticItemDef;
+  private equippedDash: CosmeticItemDef;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) throw new Error('Could not initialize 2D canvas context');
     this.ctx = ctx;
+    this.equippedShip = getEquippedCosmeticDef('ship');
+    this.equippedTheme = getEquippedCosmeticDef('arena_theme');
+    this.equippedTrail = getEquippedCosmeticDef('trail');
+    this.equippedPulse = getEquippedCosmeticDef('pulse');
+    this.equippedDash = getEquippedCosmeticDef('dash');
     this.resize();
+  }
+
+  public refreshCosmetics(): void {
+    this.equippedShip = getEquippedCosmeticDef('ship');
+    this.equippedTheme = getEquippedCosmeticDef('arena_theme');
+    this.equippedTrail = getEquippedCosmeticDef('trail');
+    this.equippedPulse = getEquippedCosmeticDef('pulse');
+    this.equippedDash = getEquippedCosmeticDef('dash');
+  }
+
+  private getEffectiveTheme(): ArenaThemeConfig & { gridColor?: string } {
+    const base = this.level.arena.theme;
+    if (this.equippedTheme && !this.equippedTheme.isDefault && this.equippedTheme.arenaTheme) {
+      return {
+        ...base,
+        ...this.equippedTheme.arenaTheme,
+        clonePalette: base.clonePalette,
+      };
+    }
+    return base;
   }
 
   public resize(lowEffects = false): void {
@@ -86,6 +227,10 @@ export class ArenaRenderer {
     this.canvas.style.height = `${cssH}px`;
   }
 
+  public setLevel(level: LevelConfig): void {
+    this.level = level;
+  }
+
   public computeArenaFrame(isMenuBackdrop = false): { originX: number; originY: number; drawSize: number; scale: number } {
     const isPortrait = this.height > this.width * 1.08;
     const topReserve = isMenuBackdrop ? 12 : isPortrait ? (this.height < 620 ? 74 : 84) : this.height < 480 ? 58 : 68;
@@ -98,21 +243,25 @@ export class ArenaRenderer {
 
     const availW = Math.max(180, this.width - sideReserve * 2);
     const availH = Math.max(180, this.height - topReserve - bottomReserve);
-    const scale = Math.min(availW / GAME_CONFIG.arenaWidth, availH / GAME_CONFIG.arenaHeight);
-    const drawSize = GAME_CONFIG.arenaWidth * scale;
-    const originX = (this.width - drawSize) / 2;
-    const originY = topReserve + (availH - drawSize) / 2;
+    const scale = Math.min(availW / this.level.arena.width, availH / this.level.arena.height);
+    const drawW = this.level.arena.width * scale;
+    const drawH = this.level.arena.height * scale;
+    const drawSize = Math.max(drawW, drawH);
+    const originX = (this.width - drawW) / 2;
+    const originY = topReserve + (availH - drawH) / 2;
     return { originX, originY, drawSize, scale };
   }
 
   public render(state: RenderState): void {
+    if (state.level && state.level !== this.level) {
+      this.level = state.level;
+    }
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
-    ctx.fillStyle = COLORS.bg;
+    ctx.fillStyle = this.getEffectiveTheme().background;
     ctx.fillRect(0, 0, this.width, this.height);
-
-    // Responsive square arena framing: maximize playable area without overlapping opposite-side controls
+    // Responsive arena framing driven by LevelConfig dimensions
     const { originX, originY, scale } = this.computeArenaFrame(state.isMenuBackdrop);
 
     ctx.save();
@@ -124,31 +273,37 @@ export class ArenaRenderer {
 
     this.drawArena(ctx, state);
     this.drawAnomalyUnderlay(ctx, state);
+    this.drawObstacles(ctx);
     this.drawPortals(ctx, state.portalPair, state.timeSec, state.settings.reducedMotion);
     this.drawMeteors(ctx, state.meteors, state.settings.reducedMotion);
     this.drawShards(ctx, state.shards, state.timeSec, state.settings.reducedMotion);
     this.drawBombs(ctx, state.bombs, state.timeSec);
     this.drawWaves(ctx, state.waves);
     this.drawBeams(ctx, state.beams);
+    this.drawFusionTelegraph(ctx, state.fusionTelegraph);
     this.drawClones(ctx, state.clones, state.timeSec, state.settings.reducedMotion);
+    this.drawBoss(ctx, state.boss, state.timeSec);
     if (!state.isMenuBackdrop) {
       this.drawPlayer(ctx, state.player, state.playerTrail, state.timeSec);
     }
     this.drawParticles(ctx, state.particles);
 
-    // Darkness spotlight mask (keeps faint amber shard & close clone beacons readable)
-    if (state.activeAnomaly?.id === 'darkness' && !state.isMenuBackdrop) {
+    // Darkness spotlight mask (primary or secondary under Anomaly Collision)
+    if (
+      (state.activeAnomaly?.id === 'darkness' || state.secondaryAnomaly?.id === 'darkness') &&
+      !state.isMenuBackdrop
+    ) {
       this.drawDarknessMask(ctx, state);
     }
 
     // Subtle icy blue Time Freeze overlay
     if (state.timeFrozen && !state.isMenuBackdrop) {
-      const m = GAME_CONFIG.arenaMargin;
+      const m = this.level.arena.margin;
       ctx.fillStyle = 'rgba(103, 232, 249, 0.08)';
-      ctx.fillRect(m, m, GAME_CONFIG.arenaWidth - m * 2, GAME_CONFIG.arenaHeight - m * 2);
+      ctx.fillRect(m, m, this.level.arena.width - m * 2, this.level.arena.height - m * 2);
       ctx.strokeStyle = 'rgba(103, 232, 249, 0.65)';
       ctx.lineWidth = 3;
-      ctx.strokeRect(m, m, GAME_CONFIG.arenaWidth - m * 2, GAME_CONFIG.arenaHeight - m * 2);
+      ctx.strokeRect(m, m, this.level.arena.width - m * 2, this.level.arena.height - m * 2);
     }
 
     this.drawFloatingTexts(ctx, state.floatingTexts);
@@ -193,16 +348,18 @@ export class ArenaRenderer {
   }
 
   private drawArena(ctx: CanvasRenderingContext2D, state: RenderState): void {
-    const m = GAME_CONFIG.arenaMargin;
-    const w = GAME_CONFIG.arenaWidth - m * 2;
-    const h = GAME_CONFIG.arenaHeight - m * 2;
+    const theme = this.getEffectiveTheme();
+    const m = this.level.arena.margin;
+    const w = this.level.arena.width - m * 2;
+    const h = this.level.arena.height - m * 2;
+    const cx = this.level.arena.width / 2;
+    const cy = this.level.arena.height / 2;
 
     ctx.fillStyle =
-      state.activeAnomaly?.id === 'frozen_ground' ? '#071019' : COLORS.arenaFloor;
+      state.activeAnomaly?.id === 'frozen_ground' ? '#071019' : theme.floor;
     ctx.fillRect(m, m, w, h);
 
-    const center = GAME_CONFIG.arenaWidth / 2;
-    const vig = ctx.createRadialGradient(center, center, 40, center, center, w * 0.62);
+    const vig = ctx.createRadialGradient(cx, cy, 40, cx, cy, Math.max(w, h) * 0.62);
     vig.addColorStop(
       0,
       state.activeAnomaly?.id === 'frozen_ground'
@@ -218,7 +375,7 @@ export class ArenaRenderer {
     ctx.strokeStyle =
       state.activeAnomaly?.id === 'frozen_ground'
         ? 'rgba(56, 189, 248, 0.08)'
-        : COLORS.gridMinor;
+        : theme.gridColor ?? COLORS.gridMinor;
     ctx.lineWidth = 1;
     for (let x = m + 50; x < m + w; x += 50) {
       ctx.moveTo(x, m);
@@ -246,10 +403,10 @@ export class ArenaRenderer {
     // Center timeline clock ring
     const progress = Math.max(
       0,
-      Math.min(1, state.timeRemainingSec / GAME_CONFIG.timelineDurationSec)
+      Math.min(1, state.timeRemainingSec / this.level.timeline.durationSec)
     );
     ctx.save();
-    ctx.translate(center, center);
+    ctx.translate(cx, cy);
     ctx.beginPath();
     ctx.arc(0, 0, 86, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
@@ -264,7 +421,7 @@ export class ArenaRenderer {
         ? 'rgba(255, 46, 85, 0.45)'
         : state.activeAnomaly
           ? state.activeAnomaly.accent
-          : 'rgba(0, 245, 160, 0.24)';
+          : hexToRgba(theme.player, 0.24);
       ctx.globalAlpha = urgent ? 1 : 0.42;
       ctx.lineWidth = 3;
       ctx.stroke();
@@ -274,18 +431,19 @@ export class ArenaRenderer {
       ctx.font = '700 68px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`0${state.timeline}`, 0, 4);
+      ctx.fillText(String(state.timeline).padStart(2, '0'), 0, 4);
     }
     ctx.restore();
 
     // Outer boundary
-    ctx.strokeStyle = COLORS.wall;
+    ctx.strokeStyle = theme.wall;
     ctx.lineWidth = 2;
     ctx.strokeRect(m, m, w, h);
 
     // Corner brackets
     const bLen = 30;
-    const accent = state.activeAnomaly?.accent ?? (state.timeline >= 5 ? '#ff2e55' : COLORS.player);
+    const isLate = state.timeline >= Math.max(2, this.level.timeline.totalTimelines - 1);
+    const accent = state.activeAnomaly?.accent ?? (isLate && this.level.timeline.totalTimelines >= 5 ? '#ff2e55' : theme.player);
     ctx.strokeStyle = accent;
     ctx.globalAlpha = 0.78;
     ctx.lineWidth = 3;
@@ -301,12 +459,13 @@ export class ArenaRenderer {
   private drawAnomalyUnderlay(ctx: CanvasRenderingContext2D, state: RenderState): void {
     const anomaly = state.activeAnomaly;
     if (!anomaly || state.isMenuBackdrop) return;
-    const center = GAME_CONFIG.arenaWidth / 2;
+    const cx = this.level.arena.width / 2;
+    const cy = this.level.arena.height / 2;
 
     if (anomaly.id === 'black_hole') {
       const pullR = anomaly.blackHolePullRadius ?? 290;
       ctx.save();
-      ctx.translate(center, center);
+      ctx.translate(cx, cy);
 
       ctx.beginPath();
       ctx.arc(0, 0, pullR, 0, Math.PI * 2);
@@ -336,20 +495,20 @@ export class ArenaRenderer {
     }
 
     if (anomaly.id === 'shrinking_arena') {
-      const m = GAME_CONFIG.arenaMargin;
+      const m = this.level.arena.margin;
       const maxInset = anomaly.shrinkMaxInset ?? 108;
       const inset = state.arenaInset;
 
       // Danger zone shade outside current shrinking wall
       ctx.fillStyle = 'rgba(249, 115, 22, 0.14)';
-      ctx.fillRect(m, m, GAME_CONFIG.arenaWidth - m * 2, inset);
-      ctx.fillRect(m, GAME_CONFIG.arenaHeight - m - inset, GAME_CONFIG.arenaWidth - m * 2, inset);
-      ctx.fillRect(m, m + inset, inset, GAME_CONFIG.arenaHeight - (m + inset) * 2);
+      ctx.fillRect(m, m, this.level.arena.width - m * 2, inset);
+      ctx.fillRect(m, this.level.arena.height - m - inset, this.level.arena.width - m * 2, inset);
+      ctx.fillRect(m, m + inset, inset, this.level.arena.height - (m + inset) * 2);
       ctx.fillRect(
-        GAME_CONFIG.arenaWidth - m - inset,
+        this.level.arena.width - m - inset,
         m + inset,
         inset,
-        GAME_CONFIG.arenaHeight - (m + inset) * 2
+        this.level.arena.height - (m + inset) * 2
       );
 
       // Final safe zone dashed guide
@@ -359,8 +518,8 @@ export class ArenaRenderer {
       ctx.strokeRect(
         m + maxInset,
         m + maxInset,
-        GAME_CONFIG.arenaWidth - (m + maxInset) * 2,
-        GAME_CONFIG.arenaHeight - (m + maxInset) * 2
+        this.level.arena.width - (m + maxInset) * 2,
+        this.level.arena.height - (m + maxInset) * 2
       );
       ctx.setLineDash([]);
 
@@ -370,8 +529,8 @@ export class ArenaRenderer {
       ctx.strokeRect(
         m + inset,
         m + inset,
-        GAME_CONFIG.arenaWidth - (m + inset) * 2,
-        GAME_CONFIG.arenaHeight - (m + inset) * 2
+        this.level.arena.width - (m + inset) * 2,
+        this.level.arena.height - (m + inset) * 2
       );
     }
   }
@@ -596,24 +755,27 @@ export class ArenaRenderer {
         ctx.arc(0, 0, wave.radius, 0, Math.PI * 2);
         ctx.stroke();
       } else if (wave.owner === 'player') {
-        const color = wave.reflected ? '#a7f3d0' : COLORS.player;
+        const pulseMeta = this.equippedPulse.pulse;
+        const color = wave.reflected ? '#a7f3d0' : pulseMeta?.color ?? this.getEffectiveTheme().player;
+        const coreColor = pulseMeta?.core ?? COLORS.playerCore;
+        const rings = Math.max(1, Math.min(3, pulseMeta?.rings ?? 1));
         ctx.beginPath();
         ctx.arc(0, 0, wave.radius, 0, Math.PI * 2);
-        ctx.fillStyle = wave.reflected ? 'rgba(167, 243, 208, 0.16)' : 'rgba(0, 245, 160, 0.14)';
+        ctx.fillStyle = hexToRgba(color, 0.14);
         ctx.globalAlpha = alpha;
         ctx.fill();
 
-        ctx.strokeStyle = color;
-        ctx.lineWidth = Math.max(1.5, 4.5 * (1 - t));
-        ctx.globalAlpha = alpha * 0.95;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(0, 0, Math.max(2, wave.radius * 0.78), 0, Math.PI * 2);
-        ctx.strokeStyle = COLORS.playerCore;
-        ctx.lineWidth = 1.5;
-        ctx.globalAlpha = alpha * 0.55;
-        ctx.stroke();
+        if (pulseMeta?.dashed) ctx.setLineDash([12, 8]);
+        for (let rIdx = 0; rIdx < rings; rIdx++) {
+          const scale = 1 - rIdx * 0.22;
+          ctx.beginPath();
+          ctx.arc(0, 0, Math.max(2, wave.radius * scale), 0, Math.PI * 2);
+          ctx.strokeStyle = rIdx === 0 ? color : coreColor;
+          ctx.lineWidth = rIdx === 0 ? Math.max(1.5, 4.5 * (1 - t)) : 1.5;
+          ctx.globalAlpha = alpha * (rIdx === 0 ? 0.95 : 0.55);
+          ctx.stroke();
+        }
+        if (pulseMeta?.dashed) ctx.setLineDash([]);
       } else {
         ctx.beginPath();
         ctx.arc(0, 0, wave.radius, 0, Math.PI * 2);
@@ -723,12 +885,24 @@ export class ArenaRenderer {
     const blinkSkip =
       player.invulnTicks > 0 && Math.floor(player.invulnTicks / 4) % 2 === 0;
 
+    const shipMeta = this.equippedShip.ship;
+    const playerColor = shipMeta?.primary ?? this.getEffectiveTheme().player;
+    const playerCore = shipMeta?.core ?? COLORS.playerCore;
+    const trailMeta = this.equippedTrail.trail;
+    const dashMeta = this.equippedDash.dash;
     for (let i = 0; i < trail.length; i++) {
       const pt = trail[i];
       const ratio = (i + 1) / (trail.length + 1);
       ctx.save();
-      ctx.globalAlpha = ratio * (isDashing ? 0.5 : isGhost ? 0.3 : 0.22);
-      ctx.fillStyle = isGhost ? '#c4b5fd' : COLORS.player;
+      ctx.globalAlpha = ratio * (isDashing ? 0.52 : isGhost ? 0.3 : 0.24);
+      const tColor = isGhost
+        ? '#c4b5fd'
+        : isDashing && dashMeta
+          ? dashMeta.color
+          : trailMeta?.style === 'prism' && i % 2 === 0
+            ? trailMeta.accent
+            : trailMeta?.color ?? playerColor;
+      ctx.fillStyle = tColor;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, player.radius * (0.4 + ratio * 0.45), 0, Math.PI * 2);
       ctx.fill();
@@ -737,6 +911,14 @@ export class ArenaRenderer {
 
     ctx.save();
     ctx.translate(player.x, player.y);
+
+    if (isDashing && dashMeta?.ring) {
+      ctx.beginPath();
+      ctx.arc(0, 0, player.radius + 16, 0, Math.PI * 2);
+      ctx.strokeStyle = hexToRgba(dashMeta.color, 0.72);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
 
     if (player.reflectReady) {
       ctx.beginPath();
@@ -749,7 +931,7 @@ export class ArenaRenderer {
     if (isProtected) {
       ctx.beginPath();
       ctx.arc(0, 0, player.radius + 10, 0, Math.PI * 2);
-      ctx.strokeStyle = COLORS.player;
+      ctx.strokeStyle = playerColor;
       ctx.globalAlpha = 0.78;
       ctx.lineWidth = 2;
       ctx.setLineDash([8, 6]);
@@ -762,30 +944,20 @@ export class ArenaRenderer {
 
     ctx.beginPath();
     ctx.arc(0, 0, player.radius + 9, 0, Math.PI * 2);
-    ctx.fillStyle = isGhost ? 'rgba(196, 181, 253, 0.22)' : COLORS.playerGlow;
+    ctx.fillStyle = isGhost ? 'rgba(196, 181, 253, 0.22)' : hexToRgba(playerColor, 0.28);
     ctx.fill();
 
     if (!blinkSkip) {
       ctx.globalAlpha = isGhost ? 0.52 : 1;
       ctx.rotate(player.angle);
-      const r = player.radius;
-      ctx.beginPath();
-      ctx.moveTo(r * 1.24, 0);
-      ctx.lineTo(-r * 0.76, -r * 0.86);
-      ctx.lineTo(-r * 0.36, 0);
-      ctx.lineTo(-r * 0.76, r * 0.86);
-      ctx.closePath();
-
-      ctx.fillStyle = player.hitFlashTicks > 0 ? '#ff2e55' : isGhost ? '#c4b5fd' : COLORS.player;
-      ctx.fill();
-      ctx.strokeStyle = COLORS.playerCore;
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(r * 0.14, 0, 3.6, 0, Math.PI * 2);
-      ctx.fillStyle = COLORS.playerCore;
-      ctx.fill();
+      drawShipGeometry(
+        ctx,
+        shipMeta?.kind ?? 'paper_plane',
+        player.radius,
+        player.hitFlashTicks > 0 ? '#ff2e55' : isGhost ? '#c4b5fd' : playerColor,
+        playerCore,
+        playerCore
+      );
       ctx.globalAlpha = 1;
     }
 
@@ -793,14 +965,14 @@ export class ArenaRenderer {
   }
 
   private drawDarknessMask(ctx: CanvasRenderingContext2D, state: RenderState): void {
-    const m = GAME_CONFIG.arenaMargin;
+    const m = this.level.arena.margin;
     const radius = state.activeAnomaly?.darknessRadius ?? 235;
     const px = state.player.x;
     const py = state.player.y;
 
     ctx.save();
     ctx.beginPath();
-    ctx.rect(m, m, GAME_CONFIG.arenaWidth - m * 2, GAME_CONFIG.arenaHeight - m * 2);
+    ctx.rect(m, m, this.level.arena.width - m * 2, this.level.arena.height - m * 2);
     ctx.clip();
 
     const grad = ctx.createRadialGradient(px, py, radius * 0.42, px, py, radius * 1.2);
@@ -808,7 +980,7 @@ export class ArenaRenderer {
     grad.addColorStop(0.7, 'rgba(3, 5, 8, 0.72)');
     grad.addColorStop(1, 'rgba(3, 5, 8, 0.92)');
     ctx.fillStyle = grad;
-    ctx.fillRect(m, m, GAME_CONFIG.arenaWidth - m * 2, GAME_CONFIG.arenaHeight - m * 2);
+    ctx.fillRect(m, m, this.level.arena.width - m * 2, this.level.arena.height - m * 2);
 
     // Keep faint amber shard beacons glowing through darkness for fairness
     for (const shard of state.shards) {
@@ -848,21 +1020,23 @@ export class ArenaRenderer {
 
   private drawTransitionOverlay(ctx: CanvasRenderingContext2D, state: RenderState): void {
     if (state.transitionTicksRemaining <= 0 || state.isMenuBackdrop) return;
-    const progress = 1 - state.transitionTicksRemaining / state.transitionTotalTicks;
+    const theme = this.level.arena.theme;
+    const progress = 1 - state.transitionTicksRemaining / Math.max(1, state.transitionTotalTicks);
     const alpha = Math.sin(progress * Math.PI);
-    const center = GAME_CONFIG.arenaWidth / 2;
-    const accent = state.activeAnomaly?.accent ?? (state.timeline === 1 ? COLORS.player : '#ff2e55');
+    const cx = this.level.arena.width / 2;
+    const cy = this.level.arena.height / 2;
+    const accent = state.activeAnomaly?.accent ?? (state.timeline === 1 ? theme.player : '#ff2e55');
 
     ctx.save();
     if (!state.settings.reducedMotion) {
       // Fragmented counter-rotating shockwave rings
       ctx.save();
-      ctx.translate(center, center);
+      ctx.translate(cx, cy);
       ctx.rotate(progress * 1.4);
       ctx.strokeStyle = accent;
       ctx.globalAlpha = alpha * 0.72;
       ctx.lineWidth = 3;
-      const r1 = 90 + progress * GAME_CONFIG.arenaWidth * 0.56;
+      const r1 = 90 + progress * Math.max(this.level.arena.width, this.level.arena.height) * 0.56;
       for (let i = 0; i < 4; i++) {
         ctx.beginPath();
         ctx.arc(0, 0, r1, i * (Math.PI / 2) + 0.14, i * (Math.PI / 2) + 1.05);
@@ -879,59 +1053,62 @@ export class ArenaRenderer {
       ctx.restore();
 
       // Subtle horizontal temporal scan veil
-      const veilGrad = ctx.createLinearGradient(0, center - 90, 0, center + 90);
+      const veilGrad = ctx.createLinearGradient(0, cy - 90, 0, cy + 90);
       veilGrad.addColorStop(0, 'rgba(4, 6, 10, 0)');
       veilGrad.addColorStop(0.5, 'rgba(4, 6, 10, 0.84)');
       veilGrad.addColorStop(1, 'rgba(4, 6, 10, 0)');
       ctx.globalAlpha = Math.min(1, alpha * 1.4);
       ctx.fillStyle = veilGrad;
-      ctx.fillRect(0, center - 110, GAME_CONFIG.arenaWidth, 220);
+      ctx.fillRect(0, cy - 110, this.level.arena.width, 220);
     }
 
     // Razor hairline rules instead of rectangular box
     ctx.globalAlpha = Math.min(1, alpha * 1.5);
-    const halfLine = 220 * (state.settings.reducedMotion ? 1 : Math.min(1, progress * 3.2));
+    const halfLine = Math.min(220, cx - 24) * (state.settings.reducedMotion ? 1 : Math.min(1, progress * 3.2));
     ctx.strokeStyle = accent;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(center - halfLine, center - 54);
-    ctx.lineTo(center + halfLine, center - 54);
-    ctx.moveTo(center - halfLine, center + 54);
-    ctx.lineTo(center + halfLine, center + 54);
+    ctx.moveTo(cx - halfLine, cy - 54);
+    ctx.lineTo(cx + halfLine, cy - 54);
+    ctx.moveTo(cx - halfLine, cy + 54);
+    ctx.lineTo(cx + halfLine, cy + 54);
     ctx.stroke();
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#f8fafc';
     ctx.font = '900 42px ui-sans-serif, system-ui, -apple-system, sans-serif';
-    ctx.fillText(`TIMELINE 0${state.timeline}`, center, center - 18);
+    ctx.fillText(`TIMELINE ${String(state.timeline).padStart(2, '0')}`, cx, cy - 18);
 
     if (state.activeAnomaly) {
       ctx.fillStyle = accent;
       ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(`ANOMALY // ${state.activeAnomaly.name}`, center, center + 16);
+      ctx.fillText(`ANOMALY // ${state.activeAnomaly.name}`, cx, cy + 16);
       ctx.fillStyle = '#cbd5e1';
       ctx.font = '500 12px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(state.activeAnomaly.description, center, center + 38);
+      ctx.fillText(state.activeAnomaly.description, cx, cy + 38);
     } else {
-      ctx.fillStyle = COLORS.player;
+      const n = this.level.timeline.shardsPerTimeline;
+      const d = this.level.timeline.durationSec;
+      ctx.fillStyle = theme.player;
       ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText('COLLECT 3 SHARDS · SURVIVE 15S', center, center + 22);
+      ctx.fillText(`COLLECT ${n} SHARD${n === 1 ? '' : 'S'} · SURVIVE ${d}S`, cx, cy + 22);
     }
     ctx.restore();
   }
 
   private drawCountdownOverlay(ctx: CanvasRenderingContext2D, state: RenderState): void {
     if (state.countdownValue <= 0 || state.isMenuBackdrop) return;
-    const center = GAME_CONFIG.arenaWidth / 2;
-    const beatFrac =
-      (state.timeSec * 60) % GAME_CONFIG.countdownTicksPerBeat / GAME_CONFIG.countdownTicksPerBeat;
+    const cx = this.level.arena.width / 2;
+    const cy = this.level.arena.height / 2;
+    const beatTicks = Math.max(1, this.level.timeline.countdownTicksPerBeat);
+    const beatFrac = ((state.timeSec * this.level.timeline.ticksPerSecond) % beatTicks) / beatTicks;
     ctx.save();
-    ctx.translate(center, center);
+    ctx.translate(cx, cy);
 
     // Fragmented pulsing reticle ring
     const ringR = 54 + (state.settings.reducedMotion ? 0 : beatFrac * 18);
-    ctx.strokeStyle = COLORS.player;
+    ctx.strokeStyle = this.level.arena.theme.player;
     ctx.globalAlpha = state.settings.reducedMotion ? 0.85 : 1 - beatFrac * 0.45;
     ctx.lineWidth = 2.4;
     ctx.rotate(state.settings.reducedMotion ? 0 : state.timeSec * 1.4);
@@ -953,6 +1130,108 @@ export class ArenaRenderer {
     ctx.fillStyle = '#f8fafc';
     ctx.font = '900 56px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillText(`${state.countdownValue}`, 0, 2);
+    ctx.restore();
+  }
+
+  private drawObstacles(ctx: CanvasRenderingContext2D): void {
+    const obstacles = this.level.fracture?.obstacles;
+    if (!obstacles || obstacles.length === 0) return;
+    const theme = this.getEffectiveTheme();
+    for (const obs of obstacles) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(obs.x, obs.y, obs.radius, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(15, 23, 34, 0.92)';
+      ctx.fill();
+      ctx.strokeStyle = theme.wall;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(obs.x, obs.y, obs.radius * 0.55, 0, Math.PI * 2);
+      ctx.strokeStyle = hexToRgba(theme.player, 0.28);
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawFusionTelegraph(
+    ctx: CanvasRenderingContext2D,
+    fusion?: EchoFusionTelegraph | null
+  ): void {
+    if (!fusion) return;
+    const pct = 1 - fusion.ticksRemaining / Math.max(1, fusion.maxTicks);
+    ctx.save();
+    ctx.strokeStyle = `rgba(244, 63, 94, ${0.35 + pct * 0.55})`;
+    ctx.lineWidth = 2 + pct * 2;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(fusion.ax, fusion.ay);
+    ctx.lineTo(fusion.bx, fusion.by);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.beginPath();
+    ctx.arc(fusion.x, fusion.y, 16 + pct * 38, 0, Math.PI * 2);
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawBoss(
+    ctx: CanvasRenderingContext2D,
+    boss: ParadoxBossEntity | null | undefined,
+    timeSec: number
+  ): void {
+    if (!boss || !boss.active) return;
+    const phaseColor = boss.phase === 3 ? '#ef4444' : boss.phase === 2 ? '#e879f9' : '#fb7185';
+    ctx.save();
+    ctx.translate(boss.x, boss.y);
+
+    // Outer rotating phase ring
+    ctx.save();
+    ctx.rotate(timeSec * (1.2 + boss.phase * 0.6));
+    ctx.strokeStyle = phaseColor;
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < boss.phase + 2; i++) {
+      const a0 = (i * Math.PI * 2) / (boss.phase + 2);
+      ctx.beginPath();
+      ctx.arc(0, 0, boss.radius + 14, a0, a0 + 0.72);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Core hull
+    ctx.beginPath();
+    ctx.arc(0, 0, boss.radius, 0, Math.PI * 2);
+    ctx.fillStyle = boss.hitFlashTicks > 0 ? '#ffffff' : phaseColor;
+    ctx.globalAlpha = boss.hitFlashTicks > 0 ? 0.9 : 0.25;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = phaseColor;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.rotate(boss.angle);
+    drawShipGeometry(ctx, 'sovereign', boss.radius * 0.78, boss.hitFlashTicks > 0 ? '#ffffff' : phaseColor, '#f8fafc', '#f8fafc');
+    ctx.restore();
+
+    // Boss HP bar overhead
+    const bw = 96;
+    const bh = 6;
+    const bx = boss.x - bw / 2;
+    const by = boss.y - boss.radius - 28;
+    const hpPct = Math.max(0, Math.min(1, boss.hp / Math.max(1, boss.maxHp)));
+    ctx.save();
+    ctx.fillStyle = 'rgba(4, 6, 12, 0.85)';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = phaseColor;
+    ctx.fillRect(bx, by, bw * hpPct, bh);
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx, by, bw, bh);
     ctx.restore();
   }
 }

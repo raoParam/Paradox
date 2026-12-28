@@ -1,3 +1,4 @@
+import { createRegistry } from './content/registry.ts';
 import type { AnomalyAnnouncement, AnomalyId } from './types.ts';
 
 export interface AnomalyDefinition extends AnomalyAnnouncement {
@@ -75,14 +76,37 @@ export const ANOMALY_REGISTRY: Readonly<Record<AnomalyId, AnomalyDefinition>> = 
   },
 };
 
-export const ALL_ANOMALY_IDS: readonly AnomalyId[] = Object.keys(ANOMALY_REGISTRY) as AnomalyId[];
+export const anomalyRegistry = createRegistry<AnomalyId, AnomalyDefinition>(
+  'anomalies',
+  Object.values(ANOMALY_REGISTRY)
+);
+
+export const ALL_ANOMALY_IDS: readonly AnomalyId[] = anomalyRegistry.ids();
 
 export function getAnomalyDefinition(id: AnomalyId): AnomalyDefinition {
-  return ANOMALY_REGISTRY[id];
+  return anomalyRegistry.get(id);
 }
 
-export function pickRandomAnomaly(rng: () => number, previousId: AnomalyId | null): AnomalyDefinition {
-  const candidates = ALL_ANOMALY_IDS.filter((id) => id !== previousId);
+export function pickAnomalyForLevel(
+  rng: () => number,
+  previousId: AnomalyId | null,
+  allowedPool: readonly AnomalyId[]
+): AnomalyDefinition | null {
+  if (allowedPool.length === 0) return null;
+  const filtered = allowedPool.filter((id) => id !== previousId);
+  const candidates = filtered.length > 0 ? filtered : allowedPool;
   const idx = Math.floor(rng() * candidates.length);
-  return ANOMALY_REGISTRY[candidates[Math.min(idx, candidates.length - 1)]];
+  return anomalyRegistry.get(candidates[Math.min(idx, candidates.length - 1)]);
+}
+
+export function pickRandomAnomaly(
+  rng: () => number,
+  previousId: AnomalyId | null,
+  allowedPool?: readonly AnomalyId[]
+): AnomalyDefinition {
+  const source = allowedPool && allowedPool.length > 0 ? allowedPool : ALL_ANOMALY_IDS;
+  const filtered = source.filter((id) => id !== previousId);
+  const candidates = filtered.length > 0 ? filtered : source;
+  const idx = Math.floor(rng() * candidates.length);
+  return anomalyRegistry.get(candidates[Math.min(idx, candidates.length - 1)]);
 }

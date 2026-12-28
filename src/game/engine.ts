@@ -3,7 +3,7 @@ import {
   isOffensiveAbility,
   pickRandomAbilityCards,
 } from './abilities.ts';
-import { getAnomalyDefinition, pickRandomAnomaly, type AnomalyDefinition } from './anomalies.ts';
+import { getAnomalyDefinition, pickAnomalyForLevel, type AnomalyDefinition } from './anomalies.ts';
 import { SoundEngine } from './audio.ts';
 import {
   beamHitsCircle,
@@ -14,13 +14,26 @@ import {
   generateReachableShardPositions,
   normalizeVector,
   ringHitsCircle,
+  type ArenaBounds,
 } from './collision.ts';
+import {
+  BASELINE_LEVEL_CONFIG,
+  levelRegistry,
+  validateLevelConfig,
+  type LevelConfig,
+} from './content/levels.ts';
+import {
+  cursedAbilityRegistry,
+  type CursedAbilityDef,
+  type CursedAbilityId,
+} from './content/fracture.ts';
+import { NOOP_PROGRESSION_HOOKS, type ProgressionHooks } from './progression/contracts.ts';
 import { InputController } from './input.ts';
+import { FractureRuntime } from './fractureRuntime.ts';
 import { ReplayEngine } from './replay.ts';
 import { ArenaRenderer, type RenderState } from './renderer.ts';
 import { loadSettings, recordHighScore, saveLastLobbyRecording } from './state.ts';
 import {
-  CLONE_PALETTE,
   GAME_CONFIG,
   type AbilityCardOption,
   type AbilityId,
@@ -129,16 +142,60 @@ export class ParadoxSimulation {
   private nextMeteorId = 1;
   private rng: () => number = createSeededRng(1337);
   private audio?: SoundEngine;
+  public readonly level: LevelConfig;
+  public readonly fracture = new FractureRuntime();
+  public secondaryAnomaly: AnomalyDefinition | null = null;
+  public timeDebtBonusTicks = 0;
+  public cursedCooldownTicks = 0;
+  public cursedCooldownMaxTicks = 1;
+  public cursedChoices: CursedAbilityDef[] = [];
+  public bossOvertimeUsed = false;
+  public lastChanceTicksRemaining = 0;
+  private hooks: ProgressionHooks;
 
-  constructor(audio?: SoundEngine) {
+  constructor(
+    audio?: SoundEngine,
+    options?: { levelConfig?: LevelConfig; progressionHooks?: ProgressionHooks }
+  ) {
     this.audio = audio;
+    const candidate = options?.levelConfig ?? BASELINE_LEVEL_CONFIG;
+    const validation = validateLevelConfig(candidate);
+    if (!validation.ok) {
+      throw new Error(`Invalid LevelConfig "${candidate.id}": ${validation.errors.join('; ')}`);
+    }
+    this.level = candidate;
+    this.hooks = options?.progressionHooks ?? NOOP_PROGRESSION_HOOKS;
     this.player = this.createFreshPlayer();
+  }
+
+  public setProgressionHooks(hooks: ProgressionHooks): void {
+    this.hooks = hooks;
+  }
+
+  public get fixedDt(): number {
+    return 1 / this.level.timeline.ticksPerSecond;
+  }
+
+  public get ticksPerTimeline(): number {
+    return Math.round(this.level.timeline.durationSec * this.level.timeline.ticksPerSecond) + this.timeDebtBonusTicks;
+  }
+
+  public hasAnomaly(id: AnomalyId): boolean {
+    return this.activeAnomaly?.id === id || this.secondaryAnomaly?.id === id;
+  }
+
+  public get arenaBounds(): ArenaBounds {
+    return {
+      width: this.level.arena.width,
+      height: this.level.arena.height,
+      margin: this.level.arena.margin,
+    };
   }
 
   private getSpawnPoint(): Vec2 {
     return {
-      x: GAME_CONFIG.arenaWidth / 2,
-      y: GAME_CONFIG.arenaHeight / 2,
+      x: this.level.arena.width / 2,
+      y: this.level.arena.height / 2,
     };
   }
 
@@ -150,9 +207,9 @@ export class ParadoxSimulation {
       vx: 0,
       vy: 0,
       angle: -Math.PI / 2,
-      radius: GAME_CONFIG.playerRadius,
-      hp: GAME_CONFIG.playerMaxHp,
-      maxHp: GAME_CONFIG.playerMaxHp,
+      radius: this.level.player.radius,
+      hp: this.level.player.maxHp,
+      maxHp: this.level.player.maxHp,
       dashTicks: 0,
       dashCooldownTicks: 0,
       dashDirX: 0,
@@ -161,7 +218,7 @@ export class ParadoxSimulation {
       abilityCooldownTicks: 0,
       abilityCooldownMaxTicks: 1,
       invulnTicks: 0,
-      spawnShieldTicks: GAME_CONFIG.spawnShieldTicks,
+      spawnShieldTicks: this.level.player.spawnShieldTicks,
       hitFlashTicks: 0,
       ghostTicks: 0,
       reflectCooldownTicks: 0,
@@ -180,18 +237,19 @@ export class ParadoxSimulation {
   private getEffectiveAttackCooldownTicks(): number {
     const magnetStacks = this.getPassiveCount('magnetic_field');
     const mult = 1 + Math.min(0.3, magnetStacks * 0.1);
-    return Math.round(GAME_CONFIG.attackCooldownTicks * mult);
+    return Math.round(this.level.player.attackCooldownTicks * mult);
   }
 
   private getEffectiveAttackRadius(): number {
     const hasReflect = this.getPassiveCount('reflect') > 0;
-    return hasReflect ? Math.round(GAME_CONFIG.attackRadius * 0.88) : GAME_CONFIG.attackRadius;
+    return hasReflect ? Math.round(this.level.player.attackRadius * 0.88) : this.level.player.attackRadius;
   }
 
   public startNewRun(seed?: number): void {
     this.runSeed = seed ?? Math.floor(Math.random() * 1_000_000_000);
     this.rng = createSeededRng(this.runSeed);
     this.replay.reset();
+    this.fracture.reset();
     this.screen = 'playing';
     this.timeline = 1;
     this.tickInTimeline = 0;
@@ -201,6 +259,11 @@ export class ParadoxSimulation {
     this.activeAbilityId = null;
     this.passiveAbilities = [];
     this.abilityChoices = [];
+    this.cursedChoices = [];
+    this.cursedCooldownTicks = 0;
+    this.cursedCooldownMaxTicks = 1;
+    this.bossOvertimeUsed = false;
+    this.lastChanceTicksRemaining = 0;
     this.activeAnomaly = null;
     this.previousAnomalyId = null;
     this.currentArenaInset = 0;
@@ -235,6 +298,7 @@ export class ParadoxSimulation {
 
     this.player = this.createFreshPlayer();
     this.beginTimeline(1, true);
+    this.hooks.onRunStarted?.({ levelId: this.level.id, seed: this.runSeed });
   }
 
   public selectAbility(abilityId: AbilityId): boolean {
@@ -254,8 +318,14 @@ export class ParadoxSimulation {
         this.player.reflectCooldownTicks = 0;
       }
     }
+    this.fracture.recordExhaustedAbility(
+      abilityId,
+      this.level.fracture,
+      this.level.pools.abilities
+    );
 
     this.abilityChoices = [];
+    this.cursedChoices = [];
     this.screen = 'playing';
     this.audio?.playCardSelect();
     this.beginTimeline(this.timeline + 1, false);
@@ -284,19 +354,25 @@ export class ParadoxSimulation {
     this.currentArenaInset = 0;
     this.meteorSpawnTimer = 46;
 
-    // Select a random anomaly for every timeline after the first
-    if (!isFirst && !keepExistingAnomaly) {
-      this.activeAnomaly = pickRandomAnomaly(this.rng, this.previousAnomalyId);
-      this.previousAnomalyId = this.activeAnomaly.id;
+    // Select a random anomaly from the level pool once anomaliesStartAtTimeline is reached
+    if (timelineNumber >= this.level.timeline.anomaliesStartAtTimeline && !keepExistingAnomaly) {
+      this.activeAnomaly = pickAnomalyForLevel(
+        this.rng,
+        this.previousAnomalyId,
+        this.level.pools.anomalies
+      );
+      if (this.activeAnomaly) {
+        this.previousAnomalyId = this.activeAnomaly.id;
+      }
     } else if (isFirst) {
       this.activeAnomaly = null;
       this.previousAnomalyId = null;
     }
 
     this.transitionTicksRemaining = isFirst
-      ? Math.floor(GAME_CONFIG.transitionDurationTicks * 0.65)
-      : GAME_CONFIG.transitionDurationTicks;
-    this.countdownTicksRemaining = GAME_CONFIG.countdownTicksPerBeat * 3;
+      ? Math.floor(this.level.timeline.transitionDurationTicks * 0.65)
+      : this.level.timeline.transitionDurationTicks;
+    this.countdownTicksRemaining = this.level.timeline.countdownTicksPerBeat * 3;
     this.lastCountdownBeat = 4;
 
     // Reset player to center with spawn shield while keeping persistent HP
@@ -310,7 +386,7 @@ export class ParadoxSimulation {
     this.player.attackCooldownTicks = 0;
     this.player.abilityCooldownTicks = 0;
     this.player.ghostTicks = 0;
-    this.player.spawnShieldTicks = GAME_CONFIG.spawnShieldTicks;
+    this.player.spawnShieldTicks = this.level.player.spawnShieldTicks;
     this.player.invulnTicks = 0;
     if (this.getPassiveCount('reflect') > 0) {
       this.player.reflectReady = true;
@@ -324,12 +400,16 @@ export class ParadoxSimulation {
       const a = clampToArena(
         spawn.x + Math.cos(angle) * dist,
         spawn.y + Math.sin(angle) * dist,
-        36
+        36,
+        0,
+        this.arenaBounds
       );
       const b = clampToArena(
         spawn.x - Math.cos(angle) * dist,
         spawn.y - Math.sin(angle) * dist,
-        36
+        36,
+        0,
+        this.arenaBounds
       );
       this.portalPair = {
         a,
@@ -341,9 +421,17 @@ export class ParadoxSimulation {
 
     // Spawn all recorded past timelines as synchronized, visually distinct clones
     this.clones = [];
-    const count = this.replay.getRecordingCount();
+    const totalRecorded = this.replay.getRecordingCount();
+    const echoCap = this.level.fracture?.maxActiveEchoes ?? totalRecorded;
+    const count = Math.min(totalRecorded, Math.max(0, echoCap));
     for (let i = 0; i < count; i++) {
-      const firstFrame = this.replay.sample(i, 0);
+      const startTick = this.fracture.resolvePlaybackTick(
+        0,
+        this.replay.getRecordings()[i]?.frames.length ?? 0,
+        this.timeline,
+        this.level.fracture
+      );
+      const firstFrame = this.replay.sample(i, startTick);
       this.clones.push({
         id: this.nextCloneId++,
         sourceTimeline: i + 1,
@@ -352,30 +440,54 @@ export class ParadoxSimulation {
         vx: 0,
         vy: 0,
         angle: firstFrame?.angle ?? -Math.PI / 2,
-        radius: GAME_CONFIG.cloneRadius,
+        radius: this.level.echo.radius,
         isDashing: false,
         stunTicks: 0,
         hitFlashTicks: 0,
         active: Boolean(firstFrame),
         trail: [],
         nearMissCooldownTicks: 0,
-        color: CLONE_PALETTE[i % CLONE_PALETTE.length],
+        color: this.level.arena.theme.clonePalette[i % this.level.arena.theme.clonePalette.length],
       });
     }
 
-    // Guarantee reachable shard placement even under Shrinking Arena or Black Hole!
+    // Anomaly Collision secondary hazard & Paradox Boss on final timeline
+    this.timeDebtBonusTicks = 0;
+    const secId = this.fracture.pickSecondaryAnomaly(
+      this.activeAnomaly?.id ?? null,
+      this.level.pools.anomalies,
+      this.level.fracture,
+      this.rng
+    );
+    this.secondaryAnomaly = secId ? getAnomalyDefinition(secId) : null;
+    if (this.timeline === this.level.timeline.totalTimelines) {
+      this.fracture.spawnBossIfNeeded(this.level.fracture, spawn.x, spawn.y);
+    } else {
+      this.fracture.boss = null;
+    }
+
+    // Glitch portals setup (also supports Anomaly Collision secondary anomaly)
+    if (!this.portalPair && this.hasAnomaly('glitch_portals')) {
+      const angle = this.rng() * Math.PI * 2;
+      const dist = 240;
+      const a = clampToArena(spawn.x + Math.cos(angle) * dist, spawn.y + Math.sin(angle) * dist, 36, 0, this.arenaBounds);
+      const b = clampToArena(spawn.x - Math.cos(angle) * dist, spawn.y - Math.sin(angle) * dist, 36, 0, this.arenaBounds);
+      this.portalPair = { a, b, radius: 28, cooldownTicks: 0 };
+    }
+
+    // Guarantee reachable shard placement even under Shrinking Arena, Black Hole, or Obstacles!
     const shardOptions = {
-      extraInset:
-        this.activeAnomaly?.id === 'shrinking_arena'
-          ? this.activeAnomaly.shrinkMaxInset ?? 108
-          : 0,
-      avoidCenterRadius:
-        this.activeAnomaly?.id === 'black_hole'
-          ? this.activeAnomaly.blackHoleAvoidCenterRadius ?? 145
-          : 0,
+      extraInset: this.hasAnomaly('shrinking_arena')
+        ? (this.activeAnomaly?.shrinkMaxInset ?? this.secondaryAnomaly?.shrinkMaxInset ?? 108)
+        : 0,
+      avoidCenterRadius: this.hasAnomaly('black_hole')
+        ? (this.activeAnomaly?.blackHoleAvoidCenterRadius ?? this.secondaryAnomaly?.blackHoleAvoidCenterRadius ?? 145)
+        : 0,
+      bounds: this.arenaBounds,
+      obstacles: this.level.fracture?.obstacles,
     };
     const shardPositions = generateReachableShardPositions(
-      GAME_CONFIG.shardsPerTimeline,
+      this.level.timeline.shardsPerTimeline,
       timelineNumber,
       spawn,
       this.runSeed,
@@ -385,7 +497,7 @@ export class ParadoxSimulation {
       id: idx + 1,
       x: pos.x,
       y: pos.y,
-      radius: GAME_CONFIG.shardRadius,
+      radius: this.level.timeline.shardRadius,
       collected: false,
       pulseOffset: idx * 2.1 + timelineNumber * 0.6,
     }));
@@ -404,11 +516,11 @@ export class ParadoxSimulation {
 
   public getCountdownValue(): number {
     if (this.transitionTicksRemaining > 0 || this.countdownTicksRemaining <= 0) return 0;
-    return Math.ceil(this.countdownTicksRemaining / GAME_CONFIG.countdownTicksPerBeat);
+    return Math.ceil(this.countdownTicksRemaining / this.level.timeline.countdownTicksPerBeat);
   }
 
   public step(input: PlayerInput): void {
-    const dt = GAME_CONFIG.fixedDt;
+    const dt = this.fixedDt;
     this.timeSec += dt;
 
     // Pause everything on menu, paused, or roguelike card choice screens
@@ -433,7 +545,7 @@ export class ParadoxSimulation {
 
     // 2. Short ready countdown: 3 · 2 · 1 · GO (clock frozen)
     if (this.countdownTicksRemaining > 0) {
-      const beat = Math.ceil(this.countdownTicksRemaining / GAME_CONFIG.countdownTicksPerBeat);
+      const beat = Math.ceil(this.countdownTicksRemaining / this.level.timeline.countdownTicksPerBeat);
       if (beat !== this.lastCountdownBeat && beat >= 1 && beat <= 3) {
         this.lastCountdownBeat = beat;
         this.audio?.playCountdownBeat(false);
@@ -452,9 +564,9 @@ export class ParadoxSimulation {
     }
 
     // Shrinking arena wall inset advances smoothly over the timeline
-    if (this.activeAnomaly?.id === 'shrinking_arena') {
-      const maxInset = this.activeAnomaly.shrinkMaxInset ?? 108;
-      const progress = Math.min(1, this.tickInTimeline / (GAME_CONFIG.ticksPerTimeline * 0.92));
+    if (this.hasAnomaly('shrinking_arena')) {
+      const maxInset = this.activeAnomaly?.shrinkMaxInset ?? this.secondaryAnomaly?.shrinkMaxInset ?? 108;
+      const progress = Math.min(1, this.tickInTimeline / (this.ticksPerTimeline * 0.92));
       this.currentArenaInset = maxInset * progress;
     } else {
       this.currentArenaInset = 0;
@@ -466,6 +578,33 @@ export class ParadoxSimulation {
 
     // 3. Update player movement, dash, pulse, and active ability
     const { dashTriggered, attackTriggered, abilityEvent } = this.updatePlayer(input, dt);
+
+    // Enforce solid environmental obstacle collision for player
+    if (this.level.fracture?.obstacles?.length) {
+      const resolved = this.fracture.resolveObstacles(
+        this.player.x,
+        this.player.y,
+        this.player.radius,
+        this.level.fracture.obstacles
+      );
+      this.player.x = resolved.x;
+      this.player.y = resolved.y;
+    }
+
+    if (this.cursedCooldownTicks > 0) this.cursedCooldownTicks--;
+    if (this.fracture.cursedVulnerabilityTicks > 0) this.fracture.cursedVulnerabilityTicks--;
+    if (this.lastChanceTicksRemaining > 0) {
+      if (this.shardsCollectedInTimeline >= this.level.timeline.shardsPerTimeline) {
+        this.lastChanceTicksRemaining = 0;
+        this.spawnFloatingText(this.player.x, this.player.y - 36, 'LAST CHANCE SURVIVED!', '#00f5a0');
+      } else {
+        this.lastChanceTicksRemaining--;
+        if (this.lastChanceTicksRemaining === 0) {
+          this.finishRun('missed_shards', false);
+          return;
+        }
+      }
+    }
 
     // 4. Record exact player frame (sequential index ensures zero drift even during Time Freeze)
     const recordTick = this.replay.getActiveFrameCount();
@@ -497,10 +636,28 @@ export class ParadoxSimulation {
     this.updatePortals();
     this.updateMagneticShards(dt);
 
-    // 6. Clones and meteors pause cleanly while Time Freeze is active
+    // 6. Clones, Echo Fusion, Paradox Boss, and meteors pause cleanly while Time Freeze is active
     if (!isFrozen) {
       this.updateClones();
       this.updateMeteors();
+      const fusion = this.fracture.stepEchoFusion(this.level.fracture, this.clones);
+      if (fusion.firedAt) {
+        this.waves.push({
+          id: this.nextWaveId++,
+          owner: 'clone',
+          x: fusion.firedAt.x,
+          y: fusion.firedAt.y,
+          radius: 18,
+          maxRadius: 175,
+          ageTicks: 0,
+          durationTicks: 22,
+          hitIds: new Set<number>(),
+          suppressed: false,
+        });
+        this.spawnBurst(fusion.firedAt.x, fusion.firedAt.y, '#fb7185', 14, 210);
+        this.spawnFloatingText(fusion.firedAt.x, fusion.firedAt.y - 20, 'FUSION!', '#fb7185');
+      }
+      this.stepParadoxBoss();
       this.cloneTickInTimeline++;
     }
 
@@ -523,7 +680,7 @@ export class ParadoxSimulation {
     this.tickInTimeline++;
     this.totalTicksElapsed++;
 
-    if (this.tickInTimeline >= GAME_CONFIG.ticksPerTimeline) {
+    if (this.tickInTimeline >= this.ticksPerTimeline) {
       this.completeTimeline();
     }
   }
@@ -562,8 +719,8 @@ export class ParadoxSimulation {
     let dashTriggered = false;
     if (input.dashPressed && p.dashCooldownTicks === 0 && p.dashTicks === 0) {
       dashTriggered = true;
-      p.dashTicks = GAME_CONFIG.dashDurationTicks;
-      p.dashCooldownTicks = GAME_CONFIG.dashCooldownTicks;
+      p.dashTicks = this.level.player.dashDurationTicks;
+      p.dashCooldownTicks = this.level.player.dashCooldownTicks;
       p.dashDirX = hasMove ? move.x : Math.cos(p.angle);
       p.dashDirY = hasMove ? move.y : Math.sin(p.angle);
       this.dashesUsed++;
@@ -572,17 +729,17 @@ export class ParadoxSimulation {
     }
 
     const speedBoost = p.ghostTicks > 0 ? 1.12 : 1;
-    const isFrozenGround = this.activeAnomaly?.id === 'frozen_ground';
+    const isFrozenGround = this.hasAnomaly('frozen_ground');
 
     if (p.dashTicks > 0) {
-      p.vx = p.dashDirX * GAME_CONFIG.dashSpeed;
-      p.vy = p.dashDirY * GAME_CONFIG.dashSpeed;
+      p.vx = p.dashDirX * this.level.player.dashSpeed;
+      p.vy = p.dashDirY * this.level.player.dashSpeed;
       p.dashTicks--;
     } else if (isFrozenGround) {
       const accel = this.activeAnomaly?.iceAccelFactor ?? 0.14;
       const drag = this.activeAnomaly?.iceDrag ?? 0.935;
-      const targetVx = move.x * GAME_CONFIG.playerSpeed * speedBoost;
-      const targetVy = move.y * GAME_CONFIG.playerSpeed * speedBoost;
+      const targetVx = move.x * this.level.player.speed * speedBoost;
+      const targetVy = move.y * this.level.player.speed * speedBoost;
       if (hasMove) {
         p.vx += (targetVx - p.vx) * accel;
         p.vy += (targetVy - p.vy) * accel;
@@ -591,22 +748,29 @@ export class ParadoxSimulation {
         p.vy *= drag;
       }
     } else {
-      p.vx = move.x * GAME_CONFIG.playerSpeed * speedBoost;
-      p.vy = move.y * GAME_CONFIG.playerSpeed * speedBoost;
+      p.vx = move.x * this.level.player.speed * speedBoost;
+      p.vy = move.y * this.level.player.speed * speedBoost;
     }
 
     // Black Hole anomaly pulls player gently inward (dash breaks free cleanly)
     let pullVx = 0;
     let pullVy = 0;
-    if (this.activeAnomaly?.id === 'black_hole' && p.dashTicks === 0 && p.ghostTicks === 0) {
+    if (this.hasAnomaly('black_hole') && p.dashTicks === 0 && p.ghostTicks === 0) {
       const center = this.getSpawnPoint();
       const dx = center.x - p.x;
       const dy = center.y - p.y;
       const d = Math.hypot(dx, dy);
-      const pullRadius = this.activeAnomaly.blackHolePullRadius ?? 290;
+      const pullRadius =
+        this.activeAnomaly?.blackHolePullRadius ??
+        this.secondaryAnomaly?.blackHolePullRadius ??
+        290;
       if (d > 14 && d < pullRadius) {
         const strength = 1 - d / pullRadius;
-        const speed = (this.activeAnomaly.blackHolePullSpeed ?? 118) * (0.45 + strength * 0.7);
+        const speed =
+          (this.activeAnomaly?.blackHolePullSpeed ??
+            this.secondaryAnomaly?.blackHolePullSpeed ??
+            118) *
+          (0.45 + strength * 0.7);
         pullVx = (dx / d) * speed;
         pullVy = (dy / d) * speed;
       }
@@ -616,13 +780,14 @@ export class ParadoxSimulation {
       p.x + (p.vx + pullVx) * dt,
       p.y + (p.vy + pullVy) * dt,
       p.radius,
-      this.currentArenaInset
+      this.currentArenaInset,
+      this.arenaBounds
     );
     p.x = clamped.x;
     p.y = clamped.y;
 
     this.playerTrail.push({ x: p.x, y: p.y });
-    if (this.playerTrail.length > GAME_CONFIG.cloneTrailLength) {
+    if (this.playerTrail.length > this.level.echo.trailLength) {
       this.playerTrail.shift();
     }
 
@@ -640,7 +805,7 @@ export class ParadoxSimulation {
         radius: p.radius,
         maxRadius: this.getEffectiveAttackRadius(),
         ageTicks: 0,
-        durationTicks: GAME_CONFIG.attackDurationTicks,
+        durationTicks: this.level.player.attackDurationTicks,
         hitIds: new Set<number>(),
         suppressed: false,
       });
@@ -673,7 +838,7 @@ export class ParadoxSimulation {
         const snap = this.playerHistory[idx];
         if (snap) {
           this.spawnBurst(p.x, p.y, '#38bdf8', 14, 190);
-          const safe = clampToArena(snap.x, snap.y, p.radius, this.currentArenaInset);
+          const safe = clampToArena(snap.x, snap.y, p.radius, this.currentArenaInset, this.arenaBounds);
           p.x = safe.x;
           p.y = safe.y;
           p.angle = snap.angle;
@@ -720,7 +885,8 @@ export class ParadoxSimulation {
           p.x + Math.cos(p.angle) * dist,
           p.y + Math.sin(p.angle) * dist,
           p.radius,
-          this.currentArenaInset
+          this.currentArenaInset,
+          this.arenaBounds
         );
         p.x = dest.x;
         p.y = dest.y;
@@ -828,7 +994,14 @@ export class ParadoxSimulation {
       if (clone.hitFlashTicks > 0) clone.hitFlashTicks--;
       if (clone.nearMissCooldownTicks > 0) clone.nearMissCooldownTicks--;
 
-      const frame = this.replay.sample(i, this.cloneTickInTimeline);
+      const recLen = this.replay.getRecordings()[i]?.frames.length ?? 0;
+      const sampleTick = this.fracture.resolvePlaybackTick(
+        this.cloneTickInTimeline,
+        recLen,
+        this.timeline,
+        this.level.fracture
+      );
+      const frame = this.replay.sample(i, sampleTick);
       if (!frame) {
         clone.active = false;
         continue;
@@ -843,7 +1016,7 @@ export class ParadoxSimulation {
       clone.isDashing = frame.isDashing;
 
       clone.trail.push({ x: clone.x, y: clone.y });
-      if (clone.trail.length > GAME_CONFIG.cloneTrailLength) {
+      if (clone.trail.length > this.level.echo.trailLength) {
         clone.trail.shift();
       }
 
@@ -860,9 +1033,9 @@ export class ParadoxSimulation {
           x: clone.x,
           y: clone.y,
           radius: clone.radius,
-          maxRadius: GAME_CONFIG.attackRadius,
+          maxRadius: this.level.player.attackRadius,
           ageTicks: 0,
-          durationTicks: GAME_CONFIG.attackDurationTicks,
+          durationTicks: this.level.player.attackDurationTicks,
           hitIds: new Set<number>(),
           suppressed,
         });
@@ -891,11 +1064,11 @@ export class ParadoxSimulation {
     clone.hitFlashTicks = 8;
     if (!wasStunned) {
       this.clonesDisabled++;
-      this.score += GAME_CONFIG.scorePerCloneStun;
+      this.score += this.level.scoring.perCloneStun;
       this.spawnFloatingText(
         clone.x,
         clone.y - 28,
-        label ?? `+${GAME_CONFIG.scorePerCloneStun}`,
+        label ?? `+${this.level.scoring.perCloneStun}`,
         '#00f5a0'
       );
     }
@@ -916,15 +1089,22 @@ export class ParadoxSimulation {
       wave.ageTicks++;
       const progress = wave.ageTicks / wave.durationTicks;
       wave.radius =
-        GAME_CONFIG.playerRadius +
-        (wave.maxRadius - GAME_CONFIG.playerRadius) * Math.min(1, progress);
+        this.level.player.radius +
+        (wave.maxRadius - this.level.player.radius) * Math.min(1, progress);
 
       if (wave.owner === 'player') {
         for (const clone of this.clones) {
           if (!clone.active || wave.hitIds.has(clone.id)) continue;
           if (ringHitsCircle(wave.x, wave.y, wave.radius, clone.x, clone.y, clone.radius)) {
             wave.hitIds.add(clone.id);
-            this.stunClone(clone, GAME_CONFIG.cloneStunTicks);
+            this.stunClone(clone, this.level.echo.stunTicks);
+          }
+        }
+        const boss = this.fracture.boss;
+        if (boss && boss.active && !wave.hitIds.has(-999)) {
+          if (ringHitsCircle(wave.x, wave.y, wave.radius, boss.x, boss.y, boss.radius)) {
+            wave.hitIds.add(-999);
+            this.applyBossDamage(30);
           }
         }
       } else if (!wave.suppressed && !wave.hitIds.has(-1)) {
@@ -932,7 +1112,7 @@ export class ParadoxSimulation {
           ringHitsCircle(wave.x, wave.y, wave.radius, this.player.x, this.player.y, this.player.radius)
         ) {
           wave.hitIds.add(-1);
-          this.handleIncomingHostileHit(GAME_CONFIG.cloneAttackDamage, wave.sourceCloneId);
+          this.handleIncomingHostileHit(this.level.echo.attackDamage, wave.sourceCloneId);
         }
       }
 
@@ -1053,11 +1233,17 @@ export class ParadoxSimulation {
   }
 
   private updateMeteors(): void {
-    if (this.activeAnomaly?.id !== 'meteor_shower') return;
-    const interval = this.activeAnomaly.meteorIntervalTicks ?? 82;
-    const warnTicks = this.activeAnomaly.meteorWarnTicks ?? 68;
-    const radius = this.activeAnomaly.meteorRadius ?? 56;
-    const damage = this.activeAnomaly.meteorDamage ?? 18;
+    const meteorDef =
+      this.activeAnomaly?.id === 'meteor_shower'
+        ? this.activeAnomaly
+        : this.secondaryAnomaly?.id === 'meteor_shower'
+          ? this.secondaryAnomaly
+          : null;
+    if (!meteorDef) return;
+    const interval = meteorDef.meteorIntervalTicks ?? 82;
+    const warnTicks = meteorDef.meteorWarnTicks ?? 68;
+    const radius = meteorDef.meteorRadius ?? 56;
+    const damage = meteorDef.meteorDamage ?? 18;
 
     this.meteorSpawnTimer--;
     if (this.meteorSpawnTimer <= 0) {
@@ -1069,7 +1255,8 @@ export class ParadoxSimulation {
         this.player.x + Math.cos(offsetAngle) * offsetDist,
         this.player.y + Math.sin(offsetAngle) * offsetDist,
         radius + 10,
-        this.currentArenaInset
+        this.currentArenaInset,
+        this.arenaBounds
       );
       this.meteors.push({
         id: this.nextMeteorId++,
@@ -1152,7 +1339,8 @@ export class ParadoxSimulation {
           shard.x + (dx / d) * pullSpeed * dt,
           shard.y + (dy / d) * pullSpeed * dt,
           shard.radius,
-          this.currentArenaInset
+          this.currentArenaInset,
+          this.arenaBounds
         );
         shard.x = next.x;
         shard.y = next.y;
@@ -1166,7 +1354,7 @@ export class ParadoxSimulation {
       if (!clone.active || clone.stunTicks > 0) continue;
 
       if (circlesOverlap(p.x, p.y, p.radius, clone.x, clone.y, clone.radius)) {
-        this.handleIncomingHostileHit(GAME_CONFIG.cloneContactDamage, clone.id);
+        this.handleIncomingHostileHit(this.level.echo.contactDamage, clone.id);
         break;
       }
 
@@ -1176,12 +1364,12 @@ export class ParadoxSimulation {
         p.spawnShieldTicks === 0 &&
         p.invulnTicks === 0 &&
         distance(p.x, p.y, clone.x, clone.y) <
-          p.radius + clone.radius + GAME_CONFIG.nearMissPadding
+          p.radius + clone.radius + this.level.echo.nearMissPadding
       ) {
-        clone.nearMissCooldownTicks = GAME_CONFIG.nearMissCooldownTicks;
+        clone.nearMissCooldownTicks = this.level.echo.nearMissCooldownTicks;
         this.nearMisses++;
-        this.score += GAME_CONFIG.scorePerNearMiss;
-        this.spawnFloatingText(p.x, p.y - 30, `NEAR MISS +${GAME_CONFIG.scorePerNearMiss}`, '#e2e8f0');
+        this.score += this.level.scoring.perNearMiss;
+        this.spawnFloatingText(p.x, p.y - 30, `NEAR MISS +${this.level.scoring.perNearMiss}`, '#e2e8f0');
         this.spawnBurst(
           (p.x + clone.x) * 0.5,
           (p.y + clone.y) * 0.5,
@@ -1220,7 +1408,7 @@ export class ParadoxSimulation {
         x: p.x,
         y: p.y,
         radius: p.radius,
-        maxRadius: GAME_CONFIG.attackRadius * 1.1,
+        maxRadius: this.level.player.attackRadius * 1.1,
         ageTicks: 0,
         durationTicks: 14,
         hitIds: new Set<number>(),
@@ -1229,24 +1417,42 @@ export class ParadoxSimulation {
       });
       const caster = this.clones.find((c) => c.id === sourceCloneId);
       if (caster && caster.active) {
-        this.stunClone(caster, GAME_CONFIG.cloneStunTicks, 'REFLECTED');
+        this.stunClone(caster, this.level.echo.stunTicks, 'REFLECTED');
       }
       return;
     }
 
-    p.hp = Math.max(0, p.hp - amount);
-    p.invulnTicks = GAME_CONFIG.hitInvulnTicks;
+    const finalAmount =
+      this.fracture.cursedVulnerabilityTicks > 0
+        ? Math.round(amount * 1.5)
+        : amount;
+    p.hp = Math.max(0, p.hp - finalAmount);
+    p.invulnTicks = this.level.player.hitInvulnTicks;
     p.hitFlashTicks = 10;
-    this.damageTaken += amount;
+    this.damageTaken += finalAmount;
     this.flashAlpha = 0.28;
     this.flashColor = '#ff2e55';
     this.hitstopTicks = 3;
     this.addShake(11);
     this.spawnBurst(p.x, p.y, '#ff2e55', 18, 250);
-    this.spawnFloatingText(p.x, p.y - 26, `-${amount}`, '#ff2e55');
+    this.spawnFloatingText(p.x, p.y - 26, `-${finalAmount}`, '#ff2e55');
     this.audio?.playPlayerHit();
 
     if (p.hp <= 0) {
+      const lc = this.fracture.tryActivateLastChance(
+        this.level.fracture,
+        this.level.timeline.ticksPerSecond
+      );
+      if (lc.activated) {
+        p.hp = Math.max(1, Math.min(p.maxHp, lc.restoreHp));
+        p.invulnTicks = 90;
+        this.lastChanceTicksRemaining = lc.durationTicks;
+        this.timeDebtBonusTicks += lc.durationTicks;
+        this.flashColor = '#22d3ee';
+        this.flashAlpha = 0.35;
+        this.spawnFloatingText(p.x, p.y - 44, 'LAST CHANCE!', '#22d3ee');
+        return;
+      }
       this.finishRun('hp_depleted', false);
     }
   }
@@ -1259,7 +1465,7 @@ export class ParadoxSimulation {
         circlesOverlap(
           p.x,
           p.y,
-          p.radius + GAME_CONFIG.shardPickupBonus,
+          p.radius + this.level.timeline.shardPickupBonus,
           shard.x,
           shard.y,
           shard.radius
@@ -1275,14 +1481,22 @@ export class ParadoxSimulation {
         } else {
           this.combo = 1;
         }
-        this.comboTimerTicks = GAME_CONFIG.comboWindowTicks;
+        this.comboTimerTicks = this.level.timeline.comboWindowTicks;
         this.maxCombo = Math.max(this.maxCombo, this.combo);
 
-        const comboBonus = (this.combo - 1) * GAME_CONFIG.scorePerComboBonus;
-        const gain = GAME_CONFIG.scorePerShard + comboBonus;
+        this.hooks.onShardCollected?.({
+          levelId: this.level.id,
+          timeline: this.timeline,
+          combo: this.combo,
+          totalShards: this.shardsCollectedTotal,
+        });
+
+        const comboBonus = (this.combo - 1) * this.level.scoring.perComboBonus;
+        const scoreMult = this.fracture.equippedCursed === 'glass_mirror' ? 1.25 : 1;
+        const gain = Math.round((this.level.scoring.perShard + comboBonus) * scoreMult);
         this.score += gain;
 
-        const locked = this.shardsCollectedInTimeline >= GAME_CONFIG.shardsPerTimeline;
+        const locked = this.shardsCollectedInTimeline >= this.level.timeline.shardsPerTimeline;
         const label = locked
           ? this.combo >= 2
             ? `LOCKED x${this.combo}!`
@@ -1299,8 +1513,175 @@ export class ParadoxSimulation {
     }
   }
 
+  public triggerTimeDebt(): boolean {
+    if (this.screen !== 'playing') return false;
+    const res = this.fracture.borrowTime(this.player.hp, this.level.fracture);
+    if (!res.ok) return false;
+    this.player.hp = Math.max(1, this.player.hp - res.hpCost);
+    this.damageTaken += res.hpCost;
+    this.timeDebtBonusTicks += Math.round(res.bonusSec * this.level.timeline.ticksPerSecond);
+    this.spawnFloatingText(this.player.x, this.player.y - 34, `+${res.bonusSec}S / -${res.hpCost} HP`, '#f59e0b');
+    this.audio?.playCardSelect();
+    return true;
+  }
+
+  public equipCursedAbility(id: CursedAbilityId): boolean {
+    const pool = this.level.fracture?.cursedPool;
+    if (!pool || !pool.includes(id)) return false;
+    // Restore previous Glass Mirror max HP penalty before switching
+    if (this.fracture.glassMirrorOriginalMaxHp !== null) {
+      this.player.maxHp = this.fracture.glassMirrorOriginalMaxHp;
+      this.fracture.glassMirrorOriginalMaxHp = null;
+    }
+    const def = cursedAbilityRegistry.get(id);
+    this.fracture.equippedCursed = id;
+    if (id === 'glass_mirror' && def.maxHpPenaltyRatio) {
+      this.fracture.glassMirrorOriginalMaxHp = this.player.maxHp;
+      this.player.maxHp = Math.max(10, Math.round(this.player.maxHp * (1 - def.maxHpPenaltyRatio)));
+      this.player.hp = Math.min(this.player.hp, this.player.maxHp);
+    }
+    // Blood Surge HP cost applies strictly on cast inside triggerCursedAbility()
+    this.cursedCooldownTicks = 0;
+    this.cursedCooldownMaxTicks = Math.max(1, def.cooldownTicks ?? 1);
+    return true;
+  }
+
+  public selectCursedAbilityChoice(id: CursedAbilityId): boolean {
+    if (this.screen !== 'ability_choice') return false;
+    if (!this.cursedChoices.some((c) => c.id === id)) return false;
+    if (!this.equipCursedAbility(id)) return false;
+    this.abilityChoices = [];
+    this.cursedChoices = [];
+    this.screen = 'playing';
+    this.beginTimeline(this.timeline + 1, false);
+    this.audio?.playCardSelect();
+    return true;
+  }
+
+  public triggerCursedAbility(): boolean {
+    if (this.screen !== 'playing' || !this.fracture.equippedCursed || this.cursedCooldownTicks > 0) {
+      return false;
+    }
+    const id = this.fracture.equippedCursed;
+    if (id === 'glass_mirror') return false; // passive
+    const def = cursedAbilityRegistry.get(id);
+    const applied = this.fracture.applyCursedAbility(id, this.player.hp, this.player.maxHp);
+    this.player.hp = applied.hpAfter;
+    this.player.maxHp = applied.maxHpAfter;
+    if (id === 'blood_surge') {
+      const cd = def?.cooldownTicks ?? 300;
+      this.cursedCooldownTicks = cd;
+      this.cursedCooldownMaxTicks = cd;
+      this.waves.push({
+        id: this.nextWaveId++,
+        owner: 'player',
+        x: this.player.x,
+        y: this.player.y,
+        radius: 20,
+        maxRadius: 260,
+        ageTicks: 0,
+        durationTicks: 18,
+        hitIds: new Set<number>(),
+        suppressed: false,
+      });
+      this.spawnFloatingText(this.player.x, this.player.y - 32, 'BLOOD SURGE!', '#ef4444');
+      return true;
+    }
+    if (id === 'fragile_chronos') {
+      const cd = def?.cooldownTicks ?? 420;
+      this.cursedCooldownTicks = cd;
+      this.cursedCooldownMaxTicks = cd;
+      this.timeFreezeTicks = Math.max(this.timeFreezeTicks, 240);
+      this.spawnFloatingText(this.player.x, this.player.y - 32, 'FRAGILE CHRONOS!', '#a855f7');
+      return true;
+    }
+    return false;
+  }
+
+  public applyBossDamage(amount: number): void {
+    const boss = this.fracture.boss;
+    if (!boss || !boss.active) return;
+    const res = this.fracture.damageBoss(amount);
+    this.score += 75;
+    this.spawnBurst(boss.x, boss.y, '#fb7185', 14, 240);
+    if (res.phaseChanged && !res.defeated) {
+      this.spawnFloatingText(boss.x, boss.y - 48, `PHASE ${res.phase}!`, '#e879f9');
+    }
+    if (res.defeated) {
+      if (this.shardsCollectedInTimeline >= this.level.timeline.shardsPerTimeline) {
+        this.score += 1000 + this.player.hp * this.level.scoring.perVictoryHpBonus;
+        this.timelinesSurvived = this.timeline;
+        this.finishRun('survived', true);
+      } else {
+        this.score += 500;
+        this.spawnFloatingText(boss.x, boss.y - 48, 'BOSS DEFEATED — COLLECT SHARDS!', '#fbbf24');
+      }
+    }
+  }
+
+  private stepParadoxBoss(): void {
+    const boss = this.fracture.boss;
+    if (!boss || !boss.active) return;
+    if (boss.hitFlashTicks > 0) boss.hitFlashTicks--;
+
+    const spawn = this.getSpawnPoint();
+    const orbitSpeed = 0.015 + boss.phase * 0.008;
+    const angle = this.totalTicksElapsed * orbitSpeed;
+    const radius = 190 - (boss.phase - 1) * 28;
+    boss.x = spawn.x + Math.cos(angle) * radius;
+    boss.y = spawn.y + Math.sin(angle * (boss.phase === 3 ? 2 : 1)) * (radius * 0.72);
+    boss.angle = Math.atan2(this.player.y - boss.y, this.player.x - boss.x);
+
+    if (circlesOverlap(boss.x, boss.y, boss.radius, this.player.x, this.player.y, this.player.radius)) {
+      this.handleIncomingHostileHit(this.level.echo.contactDamage);
+    }
+
+    boss.attackCooldownTicks--;
+    if (boss.attackCooldownTicks <= 0) {
+      boss.attackCooldownTicks = Math.max(55, 130 - boss.phase * 24);
+      const waveCount = boss.phase === 3 ? 2 : 1;
+      for (let i = 0; i < waveCount; i++) {
+        this.waves.push({
+          id: this.nextWaveId++,
+          owner: 'clone',
+          x: boss.x,
+          y: boss.y,
+          radius: 22,
+          maxRadius: 180 + boss.phase * 30,
+          ageTicks: 0,
+          durationTicks: 24,
+          hitIds: new Set<number>(),
+          suppressed: false,
+        });
+      }
+    }
+  }
+
   private completeTimeline(): void {
-    if (this.shardsCollectedInTimeline < GAME_CONFIG.shardsPerTimeline) {
+    if (this.shardsCollectedInTimeline < this.level.timeline.shardsPerTimeline) {
+      const lc = this.fracture.tryActivateLastChance(
+        this.level.fracture,
+        this.level.timeline.ticksPerSecond
+      );
+      if (lc.activated) {
+        this.player.hp = Math.max(this.player.hp, Math.min(this.player.maxHp, lc.restoreHp));
+        this.lastChanceTicksRemaining = lc.durationTicks;
+        this.timeDebtBonusTicks += lc.durationTicks;
+        this.spawnFloatingText(this.player.x, this.player.y - 44, 'LAST CHANCE!', '#22d3ee');
+        return;
+      }
+      this.finishRun('missed_shards', false);
+      return;
+    }
+
+    // Mandatory Paradox Boss defeat before claiming victory on boss levels, with single bounded overtime
+    if (this.timeline >= this.level.timeline.totalTimelines && this.fracture.boss && this.fracture.boss.active) {
+      if (!this.bossOvertimeUsed) {
+        this.bossOvertimeUsed = true;
+        this.timeDebtBonusTicks += this.level.timeline.ticksPerSecond * 10;
+        this.spawnFloatingText(this.fracture.boss.x, this.fracture.boss.y - 52, 'OVERTIME +10S — DEFEAT BOSS!', '#ef4444');
+        return;
+      }
       this.finishRun('missed_shards', false);
       return;
     }
@@ -1308,16 +1689,55 @@ export class ParadoxSimulation {
     const committed = this.replay.commitTimeline();
     saveLastLobbyRecording(committed);
     this.timelinesSurvived = this.timeline;
-    this.score += GAME_CONFIG.scorePerTimelineClear;
+    this.score += this.level.scoring.perTimelineClear;
+    this.hooks.onTimelineCleared?.({
+      levelId: this.level.id,
+      timeline: this.timeline,
+      activeAbilityId: this.activeAbilityId,
+      anomalyId: this.activeAnomaly?.id ?? null,
+    });
 
-    if (this.timeline >= GAME_CONFIG.totalTimelines) {
-      this.score += this.player.hp * GAME_CONFIG.scorePerVictoryHpBonus;
+    if (this.level.fracture?.abilityExhaustion?.enabled) {
+      this.activeAbilityId = null;
+      this.passiveAbilities = [];
+      this.player.reflectReady = false;
+      if (this.fracture.glassMirrorOriginalMaxHp !== null) {
+        this.player.maxHp = this.fracture.glassMirrorOriginalMaxHp;
+        this.fracture.glassMirrorOriginalMaxHp = null;
+      }
+      this.fracture.equippedCursed = null;
+      this.fracture.cursedVulnerabilityTicks = 0;
+      this.cursedCooldownTicks = 0;
+    }
+
+    if (this.timeline >= this.level.timeline.totalTimelines) {
+      this.score += this.player.hp * this.level.scoring.perVictoryHpBonus;
       this.finishRun('survived', true);
       return;
     }
 
-    // Pause gameplay and present 3 random roguelike ability cards!
-    this.abilityChoices = pickRandomAbilityCards(3, this.rng, this.activeAbilityId !== null);
+    // Pause gameplay and present 3 random roguelike ability cards from the level pool!
+    const availablePool = this.fracture.filterAvailableAbilities(
+      this.level.pools.abilities,
+      this.level.fracture
+    );
+    this.abilityChoices = pickRandomAbilityCards(
+      3,
+      this.rng,
+      this.activeAbilityId !== null,
+      availablePool
+    );
+    const cursedPool = this.level.fracture?.cursedPool ?? [];
+    this.cursedChoices = cursedPool
+      .filter((cid) => cid !== this.fracture.equippedCursed)
+      .map((cid) => cursedAbilityRegistry.get(cid))
+      .filter((d): d is CursedAbilityDef => Boolean(d));
+
+    if (this.abilityChoices.length === 0 && this.cursedChoices.length === 0) {
+      // Empty or exhausted ability pool: advance cleanly instead of blocking progression
+      this.beginTimeline(this.timeline + 1, false);
+      return;
+    }
     this.screen = 'ability_choice';
     this.audio?.playTimelineShift();
   }
@@ -1331,8 +1751,19 @@ export class ParadoxSimulation {
     if (victory) this.audio?.playVictory();
     else this.audio?.playGameOver();
 
-    const res = recordHighScore(this.getStats(), victory);
+    const stats = this.getStats();
+    const res = recordHighScore(stats, victory, {
+      levelId: this.level.id,
+      levelName: this.level.name,
+      totalTimelines: this.level.timeline.totalTimelines,
+    });
     this.newHighScore = res.isNewBest;
+    this.hooks.onRunEnded?.({
+      levelId: this.level.id,
+      victory,
+      reason,
+      stats,
+    });
   }
 
   public addShake(amount: number): void {
@@ -1419,7 +1850,7 @@ export class ParadoxSimulation {
       score: this.score,
       timelinesSurvived: this.timelinesSurvived,
       currentTimeline: this.timeline,
-      totalTimeSec: this.totalTicksElapsed * GAME_CONFIG.fixedDt,
+      totalTimeSec: this.totalTicksElapsed * this.fixedDt,
       shardsCollectedTotal: this.shardsCollectedTotal,
       shardsCollectedInTimeline: this.shardsCollectedInTimeline,
       clonesDisabled: this.clonesDisabled,
@@ -1436,7 +1867,7 @@ export class ParadoxSimulation {
   }
 
   public getHudSnapshot(): HudSnapshot {
-    const remainingTicks = Math.max(0, GAME_CONFIG.ticksPerTimeline - this.tickInTimeline);
+    const remainingTicks = Math.max(0, this.ticksPerTimeline - this.tickInTimeline);
     const activeDef = this.activeAbilityId ? getAbilityDefinition(this.activeAbilityId) : null;
     const durationRatio =
       this.activeAbilityId === 'time_freeze' && this.timeFreezeTicks > 0
@@ -1450,15 +1881,20 @@ export class ParadoxSimulation {
       hp: this.player.hp,
       maxHp: this.player.maxHp,
       timeline: this.timeline,
-      totalTimelines: GAME_CONFIG.totalTimelines,
-      timeRemainingSec: remainingTicks * GAME_CONFIG.fixedDt,
-      timelineDurationSec: GAME_CONFIG.timelineDurationSec,
-      totalElapsedSec: this.totalTicksElapsed * GAME_CONFIG.fixedDt,
+      totalTimelines: this.level.timeline.totalTimelines,
+      timeRemainingSec: remainingTicks * this.fixedDt,
+      timelineDurationSec: this.level.timeline.durationSec,
+      totalElapsedSec: this.totalTicksElapsed * this.fixedDt,
       shardsCollected: this.shardsCollectedInTimeline,
-      shardsRequired: GAME_CONFIG.shardsPerTimeline,
+      shardsRequired: this.level.timeline.shardsPerTimeline,
       attackCooldownRatio:
-        this.player.attackCooldownTicks / Math.max(1, this.getEffectiveAttackCooldownTicks()),
-      dashCooldownRatio: this.player.dashCooldownTicks / GAME_CONFIG.dashCooldownTicks,
+        this.player.attackCooldownTicks === 0
+          ? 0
+          : this.player.attackCooldownTicks / Math.max(1, this.getEffectiveAttackCooldownTicks()),
+      dashCooldownRatio:
+        this.player.dashCooldownTicks === 0
+          ? 0
+          : this.player.dashCooldownTicks / Math.max(1, this.level.player.dashCooldownTicks),
       activeAbilityId: this.activeAbilityId,
       activeAbilityName: activeDef?.name ?? '',
       activeAbilityIcon: activeDef?.icon ?? '',
@@ -1478,6 +1914,44 @@ export class ParadoxSimulation {
           }
         : null,
       abilityChoices: this.abilityChoices,
+      cursedChoices: this.cursedChoices.map((c) => ({
+        id: c.id,
+        name: c.name,
+        kind: c.kind,
+        accent: c.accent,
+        effectText: c.effectText,
+        drawbackText: c.drawbackText,
+      })),
+      cursedAbilityId: this.fracture.equippedCursed,
+      cursedAbilityName: this.fracture.equippedCursed
+        ? (cursedAbilityRegistry.get(this.fracture.equippedCursed)?.name ?? '')
+        : '',
+      cursedAbilityAccent: this.fracture.equippedCursed
+        ? (cursedAbilityRegistry.get(this.fracture.equippedCursed)?.accent ?? '#ef4444')
+        : '#ef4444',
+      cursedCooldownRatio:
+        this.cursedCooldownTicks === 0
+          ? 0
+          : this.cursedCooldownTicks / Math.max(1, this.cursedCooldownMaxTicks),
+      cursedVulnerable: this.fracture.cursedVulnerabilityTicks > 0,
+      timeDebtAvailable: Boolean(
+        this.level.fracture?.timeDebt?.enabled &&
+          this.fracture.timeDebtUses < this.level.fracture.timeDebt.maxUses &&
+          this.player.hp > this.level.fracture.timeDebt.hpCostPerBorrow
+      ),
+      timeDebtUsesLeft: this.level.fracture?.timeDebt?.enabled
+        ? Math.max(0, this.level.fracture.timeDebt.maxUses - this.fracture.timeDebtUses)
+        : 0,
+      timeDebtHpCost: this.level.fracture?.timeDebt?.hpCostPerBorrow ?? 0,
+      timeDebtBonusSec: this.level.fracture?.timeDebt?.bonusSec ?? 0,
+      lastChanceSecRemaining:
+        this.lastChanceTicksRemaining > 0
+          ? this.lastChanceTicksRemaining * this.fixedDt
+          : 0,
+      bossActive: Boolean(this.fracture.boss?.active),
+      bossHp: this.fracture.boss?.hp ?? 0,
+      bossMaxHp: this.fracture.boss?.maxHp ?? 0,
+      bossPhase: this.fracture.boss?.phase ?? 0,
       combo: this.combo,
       activeClones: this.clones.filter((c) => c.active && c.stunTicks === 0).length,
       disabledClones: this.clones.filter((c) => c.active && c.stunTicks > 0).length,
@@ -1487,6 +1961,9 @@ export class ParadoxSimulation {
       inTransition: this.transitionTicksRemaining > 0,
       countdownValue: this.getCountdownValue(),
       score: this.score,
+      levelId: this.level.id,
+      levelName: this.level.name,
+      isCampaign: Boolean(this.level.isCampaign),
       stats: this.getStats(),
     };
   }
@@ -1496,12 +1973,13 @@ export class ParadoxSimulation {
  * Browser game loop host wiring fixed-timestep simulation, Canvas renderer, input, and audio.
  */
 export class ParadoxEngine {
-  public readonly sim: ParadoxSimulation;
+  public sim: ParadoxSimulation;
   public readonly input = new InputController();
   public readonly audio = new SoundEngine();
   private readonly renderer: ArenaRenderer;
   private settings: GameSettings;
   private callbacks: EngineCallbacks;
+  private progressionHooks: ProgressionHooks = NOOP_PROGRESSION_HOOKS;
 
   private rafId: number | null = null;
   private lastTimestamp = 0;
@@ -1510,11 +1988,17 @@ export class ParadoxEngine {
   private hudEmitCounter = 0;
   private detachWindowInput?: () => void;
 
-  constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks = {}) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    callbacks: EngineCallbacks = {},
+    levelConfig: LevelConfig = BASELINE_LEVEL_CONFIG,
+    progressionHooks: ProgressionHooks = NOOP_PROGRESSION_HOOKS
+  ) {
     this.callbacks = callbacks;
+    this.progressionHooks = progressionHooks;
     this.settings = loadSettings();
     this.audio.configure(this.settings);
-    this.sim = new ParadoxSimulation(this.audio);
+    this.sim = new ParadoxSimulation(this.audio, { levelConfig, progressionHooks });
     this.renderer = new ArenaRenderer(canvas);
 
     this.input.setPauseCallback(() => {
@@ -1531,6 +2015,31 @@ export class ParadoxEngine {
 
   public getSettings(): GameSettings {
     return { ...this.settings };
+  }
+
+  public getLevel(): LevelConfig {
+    return this.sim.level;
+  }
+
+  public setProgressionHooks(hooks: ProgressionHooks): void {
+    this.progressionHooks = hooks;
+    this.sim.setProgressionHooks(hooks);
+  }
+
+  public setLevel(levelOrId: string | LevelConfig): void {
+    const resolved = typeof levelOrId === "string" ? levelRegistry.get(levelOrId) : levelOrId;
+    const validation = validateLevelConfig(resolved);
+    if (!validation.ok) {
+      throw new Error(`Invalid LevelConfig "${resolved.id}": ${validation.errors.join("; ")}`);
+    }
+    this.input.clearAll();
+    this.accumulator = 0;
+    this.sim = new ParadoxSimulation(this.audio, {
+      levelConfig: resolved,
+      progressionHooks: this.progressionHooks,
+    });
+    this.renderer.setLevel(resolved);
+    this.syncScreenAndHud(true);
   }
 
   public getRenderer(): ArenaRenderer {
@@ -1568,13 +2077,35 @@ export class ParadoxEngine {
     this.renderer.resize(this.settings.lowEffects);
   }
 
-  public startGame(): void {
+  public startGame(seed?: number): void {
     this.audio.unlock();
     this.audio.playGameEnter();
     this.input.clearAll();
     this.accumulator = 0;
-    this.sim.startNewRun();
+    this.sim.startNewRun(seed);
     this.syncScreenAndHud(true);
+  }
+
+  public triggerTimeDebt(): boolean {
+    const ok = this.sim.triggerTimeDebt();
+    if (ok) this.syncScreenAndHud(true);
+    return ok;
+  }
+
+  public triggerCursedAbility(): boolean {
+    const ok = this.sim.triggerCursedAbility();
+    if (ok) this.syncScreenAndHud(true);
+    return ok;
+  }
+
+  public chooseCursedAbility(id: CursedAbilityId): void {
+    this.audio.unlock();
+    this.input.clearAll();
+    this.accumulator = 0;
+    if (this.sim.selectCursedAbilityChoice(id)) {
+      this.lastTimestamp = performance.now();
+      this.syncScreenAndHud(true);
+    }
   }
 
   public chooseAbility(abilityId: AbilityId): void {
@@ -1619,10 +2150,10 @@ export class ParadoxEngine {
 
     if (this.sim.screen === 'playing') {
       this.accumulator += dt;
-      while (this.accumulator >= GAME_CONFIG.fixedDt) {
+      while (this.accumulator >= this.sim.fixedDt) {
         const input = this.input.consumeInput();
         this.sim.step(input);
-        this.accumulator -= GAME_CONFIG.fixedDt;
+        this.accumulator -= this.sim.fixedDt;
         if (this.sim.screen !== 'playing') {
           this.accumulator = 0;
           break;
@@ -1648,10 +2179,10 @@ export class ParadoxEngine {
         timeline: this.sim.timeline,
         timeSec: this.sim.timeSec,
         timeRemainingSec:
-          Math.max(0, GAME_CONFIG.ticksPerTimeline - this.sim.tickInTimeline) *
-          GAME_CONFIG.fixedDt,
+          Math.max(0, this.sim.ticksPerTimeline - this.sim.tickInTimeline) *
+          this.sim.fixedDt,
         transitionTicksRemaining: this.sim.transitionTicksRemaining,
-        transitionTotalTicks: GAME_CONFIG.transitionDurationTicks,
+        transitionTotalTicks: this.sim.level.timeline.transitionDurationTicks,
         countdownValue: this.sim.getCountdownValue(),
         activeAnomaly: this.sim.activeAnomaly,
         arenaInset: this.sim.currentArenaInset,
@@ -1661,6 +2192,10 @@ export class ParadoxEngine {
         flashAlpha: this.sim.flashAlpha,
         flashColor: this.sim.flashColor,
         isMenuBackdrop: false,
+        level: this.sim.level,
+        secondaryAnomaly: this.sim.secondaryAnomaly,
+        fusionTelegraph: this.sim.fracture.fusionTelegraph,
+        boss: this.sim.fracture.boss,
         settings: this.settings,
       };
       this.renderer.render(renderState);

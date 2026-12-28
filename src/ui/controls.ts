@@ -79,7 +79,11 @@ function applyRectToElement(el: HTMLElement, rect: ResolvedControlRect, isButton
 export function createTouchControls(
   input: InputController,
   onUnlockAudio: () => void,
-  initialLayouts: HudLayouts
+  initialLayouts: HudLayouts,
+  fractureActions?: {
+    onTimeDebt?: () => void;
+    onCursedAbility?: () => void;
+  }
 ): TouchControlsView {
   const root = document.createElement('div');
   root.className = 'touch-controls hidden';
@@ -95,7 +99,14 @@ export function createTouchControls(
   const dashCtrl = buildCircularButton('dash hud-abs', 'Dash', 'DASH', 'SHIFT');
   const attackCtrl = buildCircularButton('attack hud-abs', 'Attack', 'PULSE', 'SPACE');
 
-  root.append(joyZone, abilityCtrl.button, dashCtrl.button, attackCtrl.button);
+  // Conditional Reality Fracture touch strip (hidden on Classic & Chapter 1)
+  const fractureStrip = document.createElement('div');
+  fractureStrip.className = 'fracture-touch-strip hidden';
+  const timeDebtCtrl = buildCircularButton('time-debt hidden', 'Time Debt', 'DEBT', 'T');
+  const cursedCtrl = buildCircularButton('cursed-ability hidden', 'Cursed Ability', 'CURSE', 'C');
+  fractureStrip.append(timeDebtCtrl.button, cursedCtrl.button);
+
+  root.append(joyZone, abilityCtrl.button, dashCtrl.button, attackCtrl.button, fractureStrip);
 
   let currentLayouts = initialLayouts;
   let joyCenterX = 0;
@@ -242,7 +253,34 @@ export function createTouchControls(
   abilityCtrl.button.addEventListener('pointerup', onAbilityUp);
   abilityCtrl.button.addEventListener('pointercancel', onAbilityUp);
 
+  const onTimeDebtDown = (e: PointerEvent) => {
+    e.preventDefault();
+    onUnlockAudio();
+    timeDebtCtrl.button.classList.add('pressed');
+    fractureActions?.onTimeDebt?.();
+  };
+  const onTimeDebtUp = () => {
+    timeDebtCtrl.button.classList.remove('pressed');
+  };
+  const onCursedDown = (e: PointerEvent) => {
+    e.preventDefault();
+    onUnlockAudio();
+    cursedCtrl.button.classList.add('pressed');
+    fractureActions?.onCursedAbility?.();
+  };
+  const onCursedUp = () => {
+    cursedCtrl.button.classList.remove('pressed');
+  };
+
+  timeDebtCtrl.button.addEventListener('pointerdown', onTimeDebtDown);
+  timeDebtCtrl.button.addEventListener('pointerup', onTimeDebtUp);
+  timeDebtCtrl.button.addEventListener('pointercancel', onTimeDebtUp);
+  cursedCtrl.button.addEventListener('pointerdown', onCursedDown);
+  cursedCtrl.button.addEventListener('pointerup', onCursedUp);
+  cursedCtrl.button.addEventListener('pointercancel', onCursedUp);
+
   let lastAbilityId: string | null = null;
+  let lastCursedId: string | null = null;
 
   return {
     root,
@@ -268,6 +306,28 @@ export function createTouchControls(
         abilityCtrl.button.classList.toggle('cooling', snapshot.activeAbilityCooldownRatio > 0.01);
         abilityCtrl.button.classList.toggle('active-effect', snapshot.activeAbilityDurationRatio > 0);
       }
+
+      const showTimeDebt = Boolean(snapshot.timeDebtUsesLeft && snapshot.timeDebtUsesLeft > 0);
+      timeDebtCtrl.button.classList.toggle('hidden', !showTimeDebt);
+      if (showTimeDebt) {
+        timeDebtCtrl.labelEl.textContent = `DEBT·${snapshot.timeDebtUsesLeft}`;
+        timeDebtCtrl.button.classList.toggle('cooling', !snapshot.timeDebtAvailable);
+      }
+
+      const showCursed = Boolean(snapshot.cursedAbilityId && snapshot.cursedAbilityId !== 'glass_mirror');
+      cursedCtrl.button.classList.toggle('hidden', !showCursed);
+      if (showCursed && snapshot.cursedAbilityId) {
+        if (snapshot.cursedAbilityId !== lastCursedId) {
+          lastCursedId = snapshot.cursedAbilityId;
+          const shortCursed = (snapshot.cursedAbilityName || 'CURSE').split(' ')[0].toUpperCase();
+          cursedCtrl.labelEl.textContent = shortCursed;
+          cursedCtrl.button.style.setProperty('--ability-accent', snapshot.cursedAbilityAccent || '#ef4444');
+        }
+        const cd = snapshot.cursedCooldownRatio ?? 0;
+        setRingProgress(cursedCtrl.ring, cd);
+        cursedCtrl.button.classList.toggle('cooling', cd > 0.01);
+      }
+      fractureStrip.classList.toggle('hidden', !showTimeDebt && !showCursed);
     },
     setVisible(visible: boolean) {
       root.classList.toggle('hidden', !visible);
@@ -300,6 +360,12 @@ export function createTouchControls(
       abilityCtrl.button.removeEventListener('pointerdown', onAbilityDown);
       abilityCtrl.button.removeEventListener('pointerup', onAbilityUp);
       abilityCtrl.button.removeEventListener('pointercancel', onAbilityUp);
+      timeDebtCtrl.button.removeEventListener('pointerdown', onTimeDebtDown);
+      timeDebtCtrl.button.removeEventListener('pointerup', onTimeDebtUp);
+      timeDebtCtrl.button.removeEventListener('pointercancel', onTimeDebtUp);
+      cursedCtrl.button.removeEventListener('pointerdown', onCursedDown);
+      cursedCtrl.button.removeEventListener('pointerup', onCursedUp);
+      cursedCtrl.button.removeEventListener('pointercancel', onCursedUp);
     },
   };
 }

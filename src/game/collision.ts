@@ -26,12 +26,30 @@ export function circlesOverlap(
   return distanceSq(ax, ay, bx, by) <= rSum * rSum;
 }
 
-export function clampToArena(x: number, y: number, radius: number, extraInset = 0): Vec2 {
-  const inset = GAME_CONFIG.arenaMargin + Math.max(0, extraInset) + radius;
-  const minX = inset;
-  const maxX = GAME_CONFIG.arenaWidth - inset;
-  const minY = inset;
-  const maxY = GAME_CONFIG.arenaHeight - inset;
+export interface ArenaBounds {
+  width: number;
+  height: number;
+  margin: number;
+}
+
+const DEFAULT_ARENA_BOUNDS: ArenaBounds = {
+  width: GAME_CONFIG.arenaWidth,
+  height: GAME_CONFIG.arenaHeight,
+  margin: GAME_CONFIG.arenaMargin,
+};
+
+export function clampToArena(
+  x: number,
+  y: number,
+  radius: number,
+  extraInset = 0,
+  bounds: ArenaBounds = DEFAULT_ARENA_BOUNDS
+): Vec2 {
+  const inset = bounds.margin + Math.max(0, extraInset) + radius;
+  const minX = Math.min(inset, bounds.width / 2);
+  const maxX = Math.max(minX, bounds.width - inset);
+  const minY = Math.min(inset, bounds.height / 2);
+  const maxY = Math.max(minY, bounds.height - inset);
   return {
     x: clamp(x, minX, maxX),
     y: clamp(y, minY, maxY),
@@ -106,6 +124,8 @@ export function createSeededRng(seed: number): () => number {
 export interface ShardPlacementOptions {
   extraInset?: number;
   avoidCenterRadius?: number;
+  bounds?: ArenaBounds;
+  obstacles?: readonly { x: number; y: number; radius: number }[];
 }
 
 export function generateReachableShardPositions(
@@ -115,28 +135,43 @@ export function generateReachableShardPositions(
   seed: number,
   options: ShardPlacementOptions = {}
 ): Vec2[] {
+  const bounds = options.bounds ?? DEFAULT_ARENA_BOUNDS;
+  const obstacles = options.obstacles ?? [];
+  const isClearOfObstacles = (x: number, y: number, pad = 26): boolean => {
+    for (const obs of obstacles) {
+      if (distance(x, y, obs.x, obs.y) < obs.radius + pad) return false;
+    }
+    return true;
+  };
   const rng = createSeededRng((seed ^ (timeline * 2654435761)) >>> 0);
   const extraInset = Math.max(0, options.extraInset ?? 0);
   const avoidCenterRadius = Math.max(0, options.avoidCenterRadius ?? 0);
-  const pad = GAME_CONFIG.arenaMargin + extraInset + 64;
-  const maxX = GAME_CONFIG.arenaWidth - pad;
-  const maxY = GAME_CONFIG.arenaHeight - pad;
-  const minDistFromSpawn = Math.max(145, avoidCenterRadius);
-  const minDistBetweenShards = Math.max(145, Math.min(200, (maxX - pad) * 0.36));
+  const rawPad = bounds.margin + extraInset + Math.min(64, Math.min(bounds.width, bounds.height) * 0.08);
+  const padX = Math.min(rawPad, Math.max(bounds.margin, bounds.width * 0.35));
+  const padY = Math.min(rawPad, Math.max(bounds.margin, bounds.height * 0.35));
+  const maxX = Math.max(padX + 1, bounds.width - padX);
+  const maxY = Math.max(padY + 1, bounds.height - padY);
+  const span = Math.min(maxX - padX, maxY - padY);
+  const minDistFromSpawn = Math.min(Math.max(145, avoidCenterRadius), Math.max(40, span * 0.35));
+  const minDistBetweenShards = Math.min(
+    Math.max(145, Math.min(200, span * 0.36)),
+    Math.max(40, span * 0.45)
+  );
 
   const positions: Vec2[] = [];
   const baseAngle = rng() * Math.PI * 2;
-  const safeHalf = Math.max(120, (maxX - pad) * 0.44);
+  const safeHalf = Math.max(48, span * 0.44);
   const ringRadius = clamp(Math.max(minDistFromSpawn + 12, safeHalf * 0.78), minDistFromSpawn, safeHalf);
 
   for (let i = 0; i < count; i++) {
     let placed = false;
-    for (let attempt = 0; attempt < 80; attempt++) {
+    for (let attempt = 0; attempt < 100; attempt++) {
       const candidate: Vec2 = {
-        x: pad + rng() * Math.max(10, maxX - pad),
-        y: pad + rng() * Math.max(10, maxY - pad),
+        x: padX + rng() * Math.max(10, maxX - padX),
+        y: padY + rng() * Math.max(10, maxY - padY),
       };
       if (distance(candidate.x, candidate.y, spawn.x, spawn.y) < minDistFromSpawn) continue;
+      if (!isClearOfObstacles(candidate.x, candidate.y)) continue;
       if (positions.some((p) => distance(candidate.x, candidate.y, p.x, p.y) < minDistBetweenShards)) {
         continue;
       }
@@ -146,11 +181,22 @@ export function generateReachableShardPositions(
     }
 
     if (!placed) {
-      const angle = baseAngle + (i * Math.PI * 2) / count;
-      positions.push({
-        x: clamp(spawn.x + Math.cos(angle) * ringRadius, pad, maxX),
-        y: clamp(spawn.y + Math.sin(angle) * ringRadius, pad, maxY),
-      });
+      let fallback: Vec2 = {
+        x: clamp(spawn.x + Math.cos(baseAngle + (i * Math.PI * 2) / Math.max(1, count)) * ringRadius, padX, maxX),
+        y: clamp(spawn.y + Math.sin(baseAngle + (i * Math.PI * 2) / Math.max(1, count)) * ringRadius, padY, maxY),
+      };
+      for (let step = 0; step < 24; step++) {
+        const angle = baseAngle + (i * Math.PI * 2) / Math.max(1, count) + step * (Math.PI / 12);
+        const raw = {
+          x: clamp(spawn.x + Math.cos(angle) * ringRadius, padX, maxX),
+          y: clamp(spawn.y + Math.sin(angle) * ringRadius, padY, maxY),
+        };
+        if (isClearOfObstacles(raw.x, raw.y)) {
+          fallback = raw;
+          break;
+        }
+      }
+      positions.push(fallback);
     }
   }
 

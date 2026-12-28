@@ -1,3 +1,5 @@
+import { loadUnifiedSave, updateUnifiedSave } from './persistence/schema.ts';
+
 export type HudControlId = 'joystick' | 'attack' | 'dash' | 'ability';
 export type HudOrientation = 'portrait' | 'landscape';
 
@@ -320,13 +322,11 @@ export function loadHudLayouts(leftHandedDefault = false, storage?: StorageLike 
   const s = getStorage(storage);
   if (!s) return defaults;
   try {
-    const raw = s.getItem(HUD_LAYOUT_STORAGE_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<HudLayouts>;
+    const unified = loadUnifiedSave(s);
     return {
       version: 1,
-      portrait: sanitizeProfile(parsed.portrait, defaults.portrait),
-      landscape: sanitizeProfile(parsed.landscape, defaults.landscape),
+      portrait: sanitizeProfile(unified.hudLayouts.portrait, defaults.portrait),
+      landscape: sanitizeProfile(unified.hudLayouts.landscape, defaults.landscape),
     };
   } catch {
     return defaults;
@@ -337,7 +337,10 @@ export function saveHudLayouts(layouts: HudLayouts, storage?: StorageLike | null
   const s = getStorage(storage);
   if (!s) return;
   try {
-    s.setItem(HUD_LAYOUT_STORAGE_KEY, JSON.stringify(cloneLayouts(layouts)));
+    const copy = cloneLayouts(layouts);
+    // Dual-write legacy v1 key so OTA rollbacks remain compatible.
+    s.setItem(HUD_LAYOUT_STORAGE_KEY, JSON.stringify(copy));
+    updateUnifiedSave((cur) => ({ ...cur, hudLayouts: copy }), s);
   } catch {
     // ignore storage quota errors
   }
@@ -347,10 +350,7 @@ export function isRotationHintDismissed(storage?: StorageLike | null): boolean {
   const s = getStorage(storage);
   if (!s) return false;
   try {
-    const raw = s.getItem(ROTATION_HINT_KEY);
-    if (!raw) return false;
-    const parsed = JSON.parse(raw) as { rotationDismissed?: boolean };
-    return Boolean(parsed.rotationDismissed);
+    return Boolean(loadUnifiedSave(s).hints.rotationDismissed);
   } catch {
     return false;
   }
@@ -364,6 +364,7 @@ export function dismissRotationHint(storage?: StorageLike | null): void {
     const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
     parsed.rotationDismissed = true;
     s.setItem(ROTATION_HINT_KEY, JSON.stringify(parsed));
+    updateUnifiedSave((cur) => ({ ...cur, hints: { ...cur.hints, rotationDismissed: true } }), s);
   } catch {
     // ignore
   }
