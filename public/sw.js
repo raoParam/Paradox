@@ -1,4 +1,4 @@
-const CACHE_NAME = 'paradox-v5';
+const CACHE_NAME = 'paradox-v6';
 const CORE_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -19,6 +19,8 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+  // Never cache native OTA update manifests or signed zip bundles in the PWA service worker
+  if (url.pathname.startsWith('/ota/')) return;
 
   // Network-first for HTML navigations so fresh builds load immediately when online
   const isNav = event.request.mode === 'navigate' || event.request.headers.get('accept')?.includes('text/html');

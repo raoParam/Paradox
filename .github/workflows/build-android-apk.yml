@@ -1,12 +1,21 @@
 name: Build Android APK
 
+# Manual trigger only so APK builds never run automatically on routine web/OTA pushes.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - '**.md'
+    inputs:
+      version_name:
+        description: 'Optional Android versionName override (e.g. 1.0)'
+        required: false
+        type: string
+      version_code:
+        description: 'Optional Android versionCode override (integer >= 1)'
+        required: false
+        type: string
+      update_label:
+        description: 'Optional short build label shown in Settings (leave blank for production baseline)'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -17,7 +26,7 @@ concurrency:
 
 jobs:
   build-apk:
-    name: Build PARADOX Debug APK
+    name: Build PARADOX OTA-Enabled Debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -39,28 +48,68 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Ensure Android SDK Platform 36 and Build-Tools
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
-          echo "Using SDK_ROOT=$SDK_ROOT"
-          echo "Using SDKMANAGER=$SDKMANAGER"
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;35.0.0" "platform-tools"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
+      - name: Verify OTA public key is configured
+        env:
+          OTA_PUBLIC_KEY: ${{ secrets.OTA_PUBLIC_KEY }}
+        run: |
+          if [ -n "$OTA_PUBLIC_KEY" ]; then
+            echo "Using OTA_PUBLIC_KEY from GitHub Actions secret."
+          elif [ -f config/ota-public.pem ] && grep -q "BEGIN PUBLIC KEY" config/ota-public.pem; then
+            echo "Using committed config/ota-public.pem."
+          else
+            echo "::error::Missing OTA RSA public key! Add GitHub Secret OTA_PUBLIC_KEY or commit config/ota-public.pem before building an OTA-enabled APK."
+            exit 1
+          fi
+
       - name: Install dependencies
         run: npm ci
 
+      - name: Typecheck
+        run: npm run typecheck
+
       - name: Build web bundle
-        run: npm run build
+        env:
+          PARADOX_BUNDLE_ID: bundled-${{ github.sha }}
+          PARADOX_UPDATE_LABEL: ${{ inputs.update_label }}
+        run: |
+          export PARADOX_BUNDLE_ID="bundled-${GITHUB_SHA:0:8}"
+          npm run build
 
       - name: Sync Capacitor Android project
+        env:
+          OTA_PUBLIC_KEY: ${{ secrets.OTA_PUBLIC_KEY }}
         run: npx cap sync android
+
+      - name: Apply optional version overrides
+        if: inputs.version_name != '' || inputs.version_code != ''
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/build.gradle";
+            let g = fs.readFileSync(p, "utf8");
+            if (process.env.INPUT_VERSION_NAME) {
+              g = g.replace(/versionName\s+"[^"]+"/, `versionName "${process.env.INPUT_VERSION_NAME}"`);
+            }
+            if (process.env.INPUT_VERSION_CODE) {
+              const code = parseInt(process.env.INPUT_VERSION_CODE, 10);
+              if (!Number.isInteger(code) || code < 1) throw new Error("Invalid version_code");
+              g = g.replace(/versionCode\s+\d+/, `versionCode ${code}`);
+            }
+            fs.writeFileSync(p, g);
+          '
 
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew

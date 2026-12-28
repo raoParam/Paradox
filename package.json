@@ -10,7 +10,10 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "cap:sync": "cap sync android",
-    "cap:build": "npm run build && cap sync android"
+    "cap:build": "npm run build && cap sync android",
+    "ota:keygen": "node scripts/generate-ota-keys.mjs",
+    "ota:build": "node scripts/build-ota-bundle.mjs",
+    "ota:verify": "node scripts/verify-ota-bundle.mjs"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.7.2",
@@ -20,6 +23,7 @@
   },
   "dependencies": {
     "@capacitor/android": "^8.7.2",
-    "@capacitor/core": "^8.7.2"
+    "@capacitor/core": "^8.7.2",
+    "@capawesome/capacitor-live-update": "^8.10.0"
   }
 }

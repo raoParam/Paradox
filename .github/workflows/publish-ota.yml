@@ -1,0 +1,149 @@
+name: Publish Signed OTA Update
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'android/**'
+      - '**.md'
+      - '.github/workflows/build-android-apk.yml'
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: 'Optional custom bundleId (e.g. 1.0.0-ota-test-1). Auto-generated from version + SHA-256 if blank.'
+        required: false
+        type: string
+      update_label:
+        description: 'Optional short verification label shown in Settings (e.g. OTA-TEST-1)'
+        required: false
+        type: string
+      min_native_version_code:
+        description: 'Minimum compatible Android versionCode'
+        required: false
+        default: '1'
+        type: string
+      max_native_version_code:
+        description: 'Optional maximum compatible Android versionCode'
+        required: false
+        type: string
+      notes:
+        description: 'Short release notes recorded in latest.json'
+        required: false
+        type: string
+      dry_run:
+        description: 'Build, sign, and verify bundle without deploying to Vercel'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-ota-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-ota:
+    name: Build, Sign & Publish OTA to Vercel
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build production web bundle
+        env:
+          PARADOX_BUNDLE_ID: ${{ inputs.bundle_id }}
+          PARADOX_UPDATE_LABEL: ${{ inputs.update_label }}
+        run: npm run build
+
+      - name: Verify signing secrets
+        id: secrets_check
+        env:
+          OTA_PRIVATE_KEY: ${{ secrets.OTA_PRIVATE_KEY }}
+          OTA_PUBLIC_KEY: ${{ secrets.OTA_PUBLIC_KEY }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          if [ -z "$OTA_PRIVATE_KEY" ]; then
+            echo "::warning::OTA_PRIVATE_KEY secret not set yet — skipping OTA signing and Vercel publish."
+            echo "can_sign=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "can_sign=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$VERCEL_TOKEN" ] && [ -n "$VERCEL_ORG_ID" ] && [ -n "$VERCEL_PROJECT_ID" ]; then
+            echo "can_deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "can_deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and RSA-sign OTA bundle
+        if: steps.secrets_check.outputs.can_sign == 'true'
+        env:
+          OTA_PRIVATE_KEY: ${{ secrets.OTA_PRIVATE_KEY }}
+          OTA_PUBLIC_KEY: ${{ secrets.OTA_PUBLIC_KEY }}
+          PARADOX_BUNDLE_ID: ${{ inputs.bundle_id }}
+          MIN_NATIVE_VERSION_CODE: ${{ inputs.min_native_version_code || '1' }}
+          MAX_NATIVE_VERSION_CODE: ${{ inputs.max_native_version_code || '' }}
+          OTA_RELEASE_NOTES: ${{ inputs.notes || '' }}
+        run: |
+          node scripts/build-ota-bundle.mjs \
+            --dist dist \
+            --out ota-out \
+            --origin https://paraadox.vercel.app \
+            --channel production
+
+      - name: Verify signed OTA bundle integrity
+        if: steps.secrets_check.outputs.can_sign == 'true'
+        env:
+          OTA_PUBLIC_KEY: ${{ secrets.OTA_PUBLIC_KEY }}
+        run: |
+          node scripts/verify-ota-bundle.mjs \
+            --dir ota-out/ota \
+            --origin https://paraadox.vercel.app \
+            --channel production
+
+      - name: Upload signed OTA bundle artifact
+        if: steps.secrets_check.outputs.can_sign == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PARADOX-ota-bundle
+          path: ota-out/ota/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Stage combined Vercel production output
+        if: steps.secrets_check.outputs.can_sign == 'true' && steps.secrets_check.outputs.can_deploy == 'true' && inputs.dry_run != true
+        run: |
+          rm -rf deploy-public
+          mkdir -p deploy-public/ota/bundles
+          cp -r dist/* deploy-public/
+          cp ota-out/ota/latest.json deploy-public/ota/latest.json
+          cp ota-out/ota/bundles/*.zip deploy-public/ota/bundles/
+          cp vercel.json deploy-public/vercel.json
+          ls -la deploy-public/ota deploy-public/ota/bundles
+
+      - name: Deploy verified web + signed OTA to Vercel Production
+        if: steps.secrets_check.outputs.can_sign == 'true' && steps.secrets_check.outputs.can_deploy == 'true' && inputs.dry_run != true
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          npx --yes vercel@latest deploy deploy-public --prod --yes --token="$VERCEL_TOKEN"

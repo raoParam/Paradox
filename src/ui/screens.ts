@@ -1,4 +1,5 @@
 import { clearHighScores, loadHighScores, saveSettings } from '../game/state.ts';
+import type { OtaStatusSnapshot } from '../game/ota.ts';
 import type { LobbyDemoMode } from '../game/lobbyDemo.ts';
 import type {
   AbilityId,
@@ -18,6 +19,8 @@ export interface ScreensActions {
   onChooseAbility: (abilityId: AbilityId) => void;
   onSettingsChange: (next: GameSettings) => void;
   getSettings: () => GameSettings;
+  getOtaStatus: () => OtaStatusSnapshot;
+  onCheckOtaUpdate: () => void;
   getLobbyDemoState: () => { mode: LobbyDemoMode; hasSaved: boolean };
   onToggleLobbyDemoMode: () => void;
   onLobbyBackdropTap: (clientX: number, clientY: number) => void;
@@ -29,6 +32,7 @@ export interface ScreensView {
   updateHud: (snapshot: HudSnapshot) => void;
   showScreen: (screen: GameScreen, snapshot: HudSnapshot) => void;
   syncLobbyDemoChip: (mode: LobbyDemoMode, hasSaved: boolean) => void;
+  syncOtaStatus: (status: OtaStatusSnapshot) => void;
   playLaunchExit: () => void;
 }
 
@@ -125,8 +129,40 @@ export function createScreens(actions: ScreensActions): ScreensView {
   let lastSnapshot: HudSnapshot | null = null;
   let lastAnomalyId = '';
   let replayChipEl: HTMLButtonElement | null = null;
+  let otaVersionEl: HTMLElement | null = null;
+  let otaStateEl: HTMLElement | null = null;
+  let otaCheckBtn: HTMLButtonElement | null = null;
   let transitionTimer: number | null = null;
   let bootPlayed = false;
+
+  const formatOtaVersion = (st: OtaStatusSnapshot): string => {
+    const buildTag = st.currentBundleId ?? st.webBuildId;
+    const labelPart = st.updateLabel ? ` · ${st.updateLabel}` : '';
+    if (!st.isNative) return `WEB v${st.appVersion} · ${buildTag}${labelPart}`;
+    const nativePart = st.nativeVersionCode ? ` (APK ${st.nativeVersionCode})` : '';
+    return `v${st.appVersion}${nativePart} · ${buildTag}${labelPart}`;
+  };
+
+  const otaToneClass = (kind: OtaStatusSnapshot['kind']): string => {
+    if (kind === 'up_to_date' || kind === 'ready_on_restart') return 'ok';
+    if (kind === 'offline' || kind === 'incompatible' || kind === 'rolled_back') return 'warn';
+    if (kind === 'signature_rejected' || kind === 'invalid_manifest' || kind === 'blocked' || kind === 'error') {
+      return 'err';
+    }
+    return '';
+  };
+
+  const updateOtaStrip = (st: OtaStatusSnapshot) => {
+    if (!otaVersionEl || !otaStateEl) return;
+    otaVersionEl.textContent = formatOtaVersion(st);
+    otaStateEl.textContent = st.message;
+    otaStateEl.className = `ota-state ${otaToneClass(st.kind)}`.trim();
+    if (otaCheckBtn) {
+      const busy = st.kind === 'checking' || st.kind === 'downloading';
+      otaCheckBtn.disabled = busy;
+      otaCheckBtn.textContent = busy ? '…' : 'CHECK';
+    }
+  };
 
   const isMotionReduced = () =>
     actions.getSettings().reducedMotion ||
@@ -172,6 +208,9 @@ export function createScreens(actions: ScreensActions): ScreensView {
 
   const renderMainMenu = () => {
     overlay.className = `overlay lobby-mode${bootPlayed ? '' : ' lobby-boot'}`;
+    otaVersionEl = null;
+    otaStateEl = null;
+    otaCheckBtn = null;
     bootPlayed = true;
     const scores = loadHighScores();
     const bestScore = scores.length > 0 ? scores[0].score : 0;
@@ -345,6 +384,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
     overlay.className = 'overlay modal-mode';
     replayChipEl = null;
     const s = actions.getSettings();
+    const otaStatus = actions.getOtaStatus();
     overlay.innerHTML = `
       <div class="blade panel-enter">
         <div class="blade-head">
@@ -384,9 +424,24 @@ export function createScreens(actions: ScreensActions): ScreensView {
             <input id="opt-left" class="toggle" type="checkbox" ${s.leftHandedControls ? 'checked' : ''} />
           </div>
         </div>
+        <div class="ota-strip" data-ota-strip>
+          <div class="ota-meta">
+            <span class="ota-version" data-ota-version></span>
+            <span class="ota-state" data-ota-state></span>
+          </div>
+          ${otaStatus.isNative ? `<button class="ota-check-btn" type="button" data-action="ota-check">CHECK</button>` : ''}
+        </div>
         <button class="blade-cta primary" type="button" data-action="back">DONE</button>
       </div>
     `;
+
+    otaVersionEl = overlay.querySelector<HTMLElement>('[data-ota-version]');
+    otaStateEl = overlay.querySelector<HTMLElement>('[data-ota-state]');
+    otaCheckBtn = overlay.querySelector<HTMLButtonElement>('[data-action="ota-check"]');
+    updateOtaStrip(otaStatus);
+    otaCheckBtn?.addEventListener('click', () => {
+      actions.onCheckOtaUpdate();
+    });
 
     const commit = (patch: Partial<GameSettings>) => {
       const next = { ...actions.getSettings(), ...patch };
@@ -555,6 +610,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
     hud,
     overlay,
     syncLobbyDemoChip: updateReplayChip,
+    syncOtaStatus: updateOtaStrip,
     playLaunchExit() {
       overlay.classList.add('launching');
     },

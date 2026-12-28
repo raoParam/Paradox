@@ -1,6 +1,7 @@
 import './styles.css';
 import { ParadoxEngine } from './game/engine.ts';
 import { LobbyDemoController } from './game/lobbyDemo.ts';
+import { createAppOtaManager } from './game/ota.ts';
 import { createTouchControls } from './ui/controls.ts';
 import { createScreens } from './ui/screens.ts';
 
@@ -44,6 +45,13 @@ const engine = new ParadoxEngine(canvas, {
   },
 });
 
+const otaManager = createAppOtaManager(
+  () => engine.sim.screen,
+  (status) => {
+    if (screens) screens.syncOtaStatus(status);
+  }
+);
+
 lobbyDemo = new LobbyDemoController(
   engine.getRenderer(),
   () => engine.getSettings(),
@@ -82,6 +90,10 @@ screens = createScreens({
   onMenu: () => engine.returnToMenu(),
   onChooseAbility: (abilityId) => engine.chooseAbility(abilityId),
   getSettings: () => engine.getSettings(),
+  getOtaStatus: () => otaManager.getStatus(),
+  onCheckOtaUpdate: () => {
+    void otaManager.checkAndStageUpdate({ manual: true });
+  },
   getLobbyDemoState: () => ({
     mode: lobbyDemo.sim.mode,
     hasSaved: lobbyDemo.sim.hasSavedRecording,
@@ -144,10 +156,8 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-// Register offline service worker (web PWA only; native Capacitor bundles assets locally)
-const isNativeCapacitor = Boolean(
-  (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
-);
+// Keep PWA service worker and native Capacitor OTA strictly separate.
+const isNativeCapacitor = otaManager.getStatus().isNative;
 if ('serviceWorker' in navigator && import.meta.env.PROD && !isNativeCapacitor) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -155,3 +165,10 @@ if ('serviceWorker' in navigator && import.meta.env.PROD && !isNativeCapacitor) 
 }
 
 engine.start();
+
+// Non-blocking startup health check + background OTA check (native Android only).
+// Runs after engine.start() mounts the game loop so broken bundles auto-roll back safely.
+if (isNativeCapacitor) {
+  void otaManager.confirmAppReady();
+  otaManager.scheduleStartupCheck(1500);
+}
