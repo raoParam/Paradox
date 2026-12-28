@@ -398,6 +398,13 @@ export function createScreens(actions: ScreensActions): ScreensView {
             </nav>
           </aside>
         </main>
+
+        <footer class="lobby-credit" data-tap-pass="1">
+          <span class="lobby-credit-text">
+            <span class="lobby-credit-heart" aria-hidden="true">♥</span>
+            Made by <a href="https://github.com/raoParam" target="_blank" rel="noopener noreferrer">Param</a>
+          </span>
+        </footer>
       </div>
     `;
 

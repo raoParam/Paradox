@@ -35,6 +35,15 @@ const SLOT_LABELS: Readonly<Array<{ id: 'all' | CosmeticSlot; label: string }>> 
   { id: 'banner', label: 'BANNERS' },
 ];
 
+const LOADOUT_SLOTS: Readonly<Array<{ id: CosmeticSlot; label: string }>> = [
+  { id: 'ship', label: 'SHIP' },
+  { id: 'arena_theme', label: 'THEME' },
+  { id: 'trail', label: 'TRAIL' },
+  { id: 'pulse', label: 'PULSE' },
+  { id: 'dash', label: 'DASH' },
+  { id: 'banner', label: 'BANNER' },
+];
+
 const RARITY_COLOR: Readonly<Record<CosmeticItemDef['rarity'], string>> = {
   common: '#94a3b8',
   rare: '#38bdf8',
@@ -44,26 +53,34 @@ const RARITY_COLOR: Readonly<Record<CosmeticItemDef['rarity'], string>> = {
 
 function renderPreviewBox(item: CosmeticItemDef): string {
   if (item.slot === 'ship') {
-    return `<canvas class="store-preview-canvas" width="96" height="64" data-ship-canvas="${escapeHtml(item.id)}" aria-hidden="true"></canvas>`;
+    return `
+      <div class="store-preview-frame ship" style="--item-accent:${item.accent}">
+        <canvas class="store-preview-canvas" width="192" height="128" data-ship-canvas="${escapeHtml(item.id)}" aria-hidden="true"></canvas>
+      </div>
+    `;
   }
   if (item.slot === 'arena_theme' && item.arenaTheme) {
     const t = item.arenaTheme;
     return `
-      <div class="store-theme-prev" style="background:${t.floor};border-color:${t.wall};--tp:${t.player};--ts:${t.shard}">
-        <div class="store-theme-grid" style="background-image:linear-gradient(${t.gridColor ?? 'rgba(255,255,255,0.06)'} 1px, transparent 1px),linear-gradient(90deg, ${t.gridColor ?? 'rgba(255,255,255,0.06)'} 1px, transparent 1px)"></div>
-        <span class="store-theme-dot p"></span>
-        <span class="store-theme-dot s"></span>
+      <div class="store-preview-frame theme" style="--item-accent:${item.accent}">
+        <div class="store-theme-prev" style="background:${t.floor};border-color:${t.wall};--tp:${t.player};--ts:${t.shard}">
+          <div class="store-theme-grid" style="background-image:linear-gradient(${t.gridColor ?? 'rgba(255,255,255,0.08)'} 1px, transparent 1px),linear-gradient(90deg, ${t.gridColor ?? 'rgba(255,255,255,0.08)'} 1px, transparent 1px)"></div>
+          <span class="store-theme-dot p"></span>
+          <span class="store-theme-dot s"></span>
+        </div>
       </div>
     `;
   }
   if (item.slot === 'trail' && item.trail) {
     return `
-      <div class="store-fx-prev" aria-hidden="true">
-        <span class="store-trail-dot" style="background:${item.trail.color};--ti:0"></span>
-        <span class="store-trail-dot" style="background:${item.trail.accent};--ti:1"></span>
-        <span class="store-trail-dot" style="background:${item.trail.color};--ti:2"></span>
-        <span class="store-trail-dot" style="background:${item.trail.accent};--ti:3"></span>
-        <span class="store-trail-dot head" style="background:${item.trail.color};--ti:4"></span>
+      <div class="store-preview-frame fx" style="--item-accent:${item.accent}">
+        <div class="store-fx-prev" aria-hidden="true">
+          <span class="store-trail-dot" style="background:${item.trail.color};--ti:0"></span>
+          <span class="store-trail-dot" style="background:${item.trail.accent};--ti:1"></span>
+          <span class="store-trail-dot" style="background:${item.trail.color};--ti:2"></span>
+          <span class="store-trail-dot" style="background:${item.trail.accent};--ti:3"></span>
+          <span class="store-trail-dot head" style="background:${item.trail.color};--ti:4"></span>
+        </div>
       </div>
     `;
   }
@@ -71,24 +88,32 @@ function renderPreviewBox(item: CosmeticItemDef): string {
     const rings = Array.from({ length: item.pulse.rings }, (_, i) =>
       `<span class="store-pulse-ring${item.pulse?.dashed ? ' dashed' : ''}" style="border-color:${i === 0 ? item.pulse?.color : item.pulse?.core};--pi:${i}"></span>`
     ).join('');
-    return `<div class="store-fx-prev" aria-hidden="true">${rings}</div>`;
+    return `
+      <div class="store-preview-frame fx" style="--item-accent:${item.accent}">
+        <div class="store-fx-prev" aria-hidden="true">${rings}</div>
+      </div>
+    `;
   }
   if (item.slot === 'dash' && item.dash) {
     return `
-      <div class="store-fx-prev" aria-hidden="true">
-        <span class="store-dash-streak" style="background:${item.dash.color}"></span>
-        ${item.dash.ring ? `<span class="store-dash-ring" style="border-color:${item.dash.color}"></span>` : ''}
+      <div class="store-preview-frame fx" style="--item-accent:${item.accent}">
+        <div class="store-fx-prev" aria-hidden="true">
+          <span class="store-dash-streak" style="background:${item.dash.color};color:${item.dash.color}"></span>
+          ${item.dash.ring ? `<span class="store-dash-ring" style="border-color:${item.dash.color}"></span>` : ''}
+        </div>
       </div>
     `;
   }
   if (item.slot === 'banner' && item.banner) {
     return `
-      <div class="store-banner-prev" style="background:${item.banner.gradient};border-color:${item.banner.border};box-shadow:0 0 14px ${item.banner.glow}">
-        <span style="color:${item.accent}">${escapeHtml(item.banner.badge)}</span>
+      <div class="store-preview-frame banner" style="--item-accent:${item.accent}">
+        <div class="store-banner-prev" style="background:${item.banner.gradient};border-color:${item.banner.border};box-shadow:0 0 18px ${item.banner.glow}">
+          <span style="color:${item.accent}">${escapeHtml(item.banner.badge)}</span>
+        </div>
       </div>
     `;
   }
-  return `<div class="store-fx-prev"></div>`;
+  return `<div class="store-preview-frame fx"><div class="store-fx-prev"></div></div>`;
 }
 
 export interface StoreScreenCallbacks {
@@ -118,7 +143,8 @@ export function renderStoreScreenInto(
       ctx.save();
       ctx.translate(cv.width / 2, cv.height / 2);
       ctx.rotate(-0.35);
-      drawShipGeometry(ctx, item.ship.kind, 18, item.ship.primary, item.ship.core, item.ship.core);
+      // 2x crisp backing resolution (192x128) rendered with preserved 3:2 aspect ratio
+      drawShipGeometry(ctx, item.ship.kind, 32, item.ship.primary, item.ship.core, item.ship.core);
       ctx.restore();
     });
   };
@@ -134,27 +160,81 @@ export function renderStoreScreenInto(
       return true;
     });
 
-    const loadoutStripHtml =
+    const cardsHtml =
+      filtered.length === 0
+        ? `<div class="store-empty">
+            <strong>No unlocked items in this slot yet.</strong>
+            <span>Switch to Store to unlock new gear with Chronons.</span>
+          </div>`
+        : filtered
+            .map((item) => {
+              const isOwned = owned.has(item.id);
+              const isEquipped = equipped[item.slot] === item.id;
+              const confirming = pendingConfirmId === item.id;
+              const canAfford = balance >= item.priceChronons;
+              const rColor = RARITY_COLOR[item.rarity];
+              return `
+                <div class="store-card rarity-${item.rarity}${isEquipped ? ' equipped' : ''}" style="--item-accent:${item.accent};--rarity-color:${rColor}">
+                  <div class="store-card-accent-bar" aria-hidden="true"></div>
+                  <div class="store-card-top">
+                    <span class="store-rarity" style="color:${rColor}">${item.rarity.toUpperCase()}</span>
+                    <span class="store-slot-tag">${item.slot.replace('_', ' ').toUpperCase()}</span>
+                  </div>
+                  ${renderPreviewBox(item)}
+                  <div class="store-card-info">
+                    <strong>${escapeHtml(item.name)}</strong>
+                    <small>${escapeHtml(item.description)}</small>
+                  </div>
+                  <div class="store-card-actions">
+                    ${
+                      isEquipped
+                        ? `<button type="button" class="store-btn equipped" disabled>EQUIPPED</button>`
+                        : isOwned
+                          ? `<button type="button" class="store-btn equip" data-store-equip="${escapeHtml(item.id)}">EQUIP</button>`
+                          : confirming
+                            ? `<div class="store-confirm-row">
+                                <button type="button" class="store-btn confirm" data-store-confirm="${escapeHtml(item.id)}">CONFIRM ${item.priceChronons} CR</button>
+                                <button type="button" class="store-btn cancel" data-store-cancel>CANCEL</button>
+                              </div>`
+                            : `<button type="button" class="store-btn buy${canAfford ? '' : ' short'}" data-store-buy="${escapeHtml(item.id)}">
+                                ${item.priceChronons} CR
+                              </button>`
+                    }
+                  </div>
+                </div>
+              `;
+            })
+            .join('');
+
+    const vaultSidebarHtml =
       mode === 'collection'
-        ? `<div class="vault-loadout-strip" aria-label="Active Loadout">
-            ${(['ship', 'arena_theme', 'trail', 'pulse', 'dash', 'banner'] as CosmeticSlot[])
-              .map((slot) => {
+        ? `<aside class="vault-sidebar" aria-label="Active Loadout">
+            <div class="vault-sidebar-head">
+              <span>LOADOUT</span>
+              <button type="button" class="vault-all-btn${activeSlot === 'all' ? ' active' : ''}" data-store-slot="all">ALL (${owned.size})</button>
+            </div>
+            <div class="vault-slot-list">
+              ${LOADOUT_SLOTS.map(({ id: slot, label }) => {
                 const eqId = equipped[slot];
                 const eqItem = COSMETIC_ITEMS.find((c) => c.id === eqId);
-                return `<button type="button" class="vault-slot-chip${activeSlot === slot ? ' active' : ''}" data-store-slot="${slot}" style="--item-accent:${eqItem?.accent ?? '#38bdf8'}">
-                  <span>${slot.replace('_', ' ').toUpperCase()}</span>
-                  <strong>${escapeHtml(eqItem?.name ?? 'DEFAULT')}</strong>
+                const rColor = eqItem ? RARITY_COLOR[eqItem.rarity] : '#94a3b8';
+                return `<button type="button" class="vault-slot-tile${activeSlot === slot ? ' active' : ''}" data-store-slot="${slot}" style="--item-accent:${eqItem?.accent ?? '#38bdf8'};--rarity-color:${rColor}">
+                  <span class="vst-dot" aria-hidden="true"></span>
+                  <span class="vst-meta">
+                    <span class="vst-slot">${label}</span>
+                    <strong>${escapeHtml(eqItem?.name ?? 'Default')}</strong>
+                  </span>
                 </button>`;
-              })
-              .join('')}
-          </div>`
+              }).join('')}
+            </div>
+          </aside>`
         : '';
 
     container.innerHTML = `
-      <div class="modal-sheet modal-sheet-wide store-sheet store-v2">
+      <div class="modal-sheet modal-sheet-wide store-sheet store-v2${mode === 'collection' ? ' is-collection' : ''}">
         <div class="sheet-head">
           <div class="cmp-title-wrap">
-            <span class="eyebrow">${mode === 'collection' ? 'LOADOUT VAULT' : 'COSMETICS'}</span>
+            <span class="eyebrow">${mode === 'collection' ? 'LOADOUT VAULT' : 'ARMORY & COSMETICS'}</span>
             <h2 class="sheet-title">${mode === 'collection' ? 'COLLECTION' : 'STORE'}</h2>
           </div>
           <div class="store-head-right">
@@ -163,64 +243,25 @@ export function renderStoreScreenInto(
           </div>
         </div>
 
-        <div class="store-toolbar">
-          <div class="store-mode-tabs">
-            <button type="button" class="cmp-ch-tab${mode === 'store' ? ' active' : ''}" data-store-mode="store">STORE</button>
-            <button type="button" class="cmp-ch-tab${mode === 'collection' ? ' active' : ''}" data-store-mode="collection">COLLECTION (${owned.size}/${COSMETIC_ITEMS.length})</button>
+        <div class="store-toolbar compact">
+          <div class="store-mode-tabs" role="tablist" aria-label="View Mode">
+            <button type="button" role="tab" aria-selected="${mode === 'store'}" class="cmp-ch-tab${mode === 'store' ? ' active' : ''}" data-store-mode="store">STORE</button>
+            <button type="button" role="tab" aria-selected="${mode === 'collection'}" class="cmp-ch-tab${mode === 'collection' ? ' active' : ''}" data-store-mode="collection">COLLECTION · ${owned.size}/${COSMETIC_ITEMS.length}</button>
           </div>
-          <div class="store-slot-tabs" role="tablist">
+          <div class="store-slot-tabs" role="tablist" aria-label="Categories">
             ${SLOT_LABELS.map(
-              (s) => `<button type="button" role="tab" class="store-slot-btn${activeSlot === s.id ? ' active' : ''}" data-store-slot="${s.id}">${s.label}</button>`
+              (s) => `<button type="button" role="tab" aria-selected="${activeSlot === s.id}" class="store-slot-btn${activeSlot === s.id ? ' active' : ''}" data-store-slot="${s.id}">${s.label}</button>`
             ).join('')}
           </div>
         </div>
 
-        ${loadoutStripHtml}
         ${statusMsg ? `<div class="store-status ${statusTone}">${escapeHtml(statusMsg)}</div>` : ''}
 
-        <div class="store-grid">
-          ${
-            filtered.length === 0
-              ? `<p class="blade-note">No items in this category yet.</p>`
-              : filtered
-                  .map((item) => {
-                    const isOwned = owned.has(item.id);
-                    const isEquipped = equipped[item.slot] === item.id;
-                    const confirming = pendingConfirmId === item.id;
-                    const canAfford = balance >= item.priceChronons;
-                    const rColor = RARITY_COLOR[item.rarity];
-                    return `
-                      <div class="store-card${isEquipped ? ' equipped' : ''}" style="--item-accent:${item.accent}">
-                        <div class="store-card-top">
-                          <span class="store-rarity" style="color:${rColor}">${item.rarity.toUpperCase()}</span>
-                          <span class="store-slot-tag">${item.slot.replace('_', ' ').toUpperCase()}</span>
-                        </div>
-                        ${renderPreviewBox(item)}
-                        <div class="store-card-info">
-                          <strong>${escapeHtml(item.name)}</strong>
-                          <small>${escapeHtml(item.description)}</small>
-                        </div>
-                        <div class="store-card-actions">
-                          ${
-                            isEquipped
-                              ? `<button type="button" class="store-btn equipped" disabled>EQUIPPED</button>`
-                              : isOwned
-                                ? `<button type="button" class="store-btn equip" data-store-equip="${escapeHtml(item.id)}">EQUIP</button>`
-                                : confirming
-                                  ? `<div class="store-confirm-row">
-                                      <button type="button" class="store-btn confirm" data-store-confirm="${escapeHtml(item.id)}">CONFIRM ${item.priceChronons} CR</button>
-                                      <button type="button" class="store-btn cancel" data-store-cancel>CANCEL</button>
-                                    </div>`
-                                  : `<button type="button" class="store-btn buy${canAfford ? '' : ' short'}" data-store-buy="${escapeHtml(item.id)}">
-                                      ${item.priceChronons} CR
-                                    </button>`
-                          }
-                        </div>
-                      </div>
-                    `;
-                  })
-                  .join('')
-          }
+        <div class="store-body${mode === 'collection' ? ' with-vault' : ''}">
+          ${vaultSidebarHtml}
+          <div class="store-grid">
+            ${cardsHtml}
+          </div>
         </div>
       </div>
     `;

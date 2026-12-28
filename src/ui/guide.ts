@@ -7,23 +7,23 @@ import { ABILITY_ICONS, ANOMALY_ICONS, UI_ICONS } from './icons.ts';
 export type GuideTabId = 'basics' | 'controls' | 'abilities' | 'anomalies';
 
 const STRATEGY_TIPS: Readonly<Record<AnomalyId, string>> = {
-  black_hole: 'Orbit diagonally around the outer rim and save Dash to snap away if pulled inward while grabbing central shards.',
-  darkness: 'Track the faint amber shard pulse outside your light beam and keep Pulse ready to blind close echoes you hear/spot late.',
-  shrinking_arena: 'Collect edge shards first before walls compress space, then use Teleport or Ghost Mode to escape tight corners.',
-  frozen_ground: 'Release movement slightly early before turns and use Dash to cancel unwanted slide momentum cleanly.',
-  meteor_shower: 'Never stop inside red warning rings; bait echoes through incoming strikes while keeping steady circular footing.',
-  glitch_portals: 'Note both portal positions at timeline start — portals give an instant escape when multiple echoes pin you on one side.',
+  black_hole: 'Circle around the outer edge and save Dash to break free if the center starts pulling you in.',
+  darkness: 'Watch for the warm shard glow outside your light beam and keep Pulse ready for close echoes.',
+  shrinking_arena: 'Grab edge shards early before the walls close in, then save escape tools for tight corners.',
+  frozen_ground: 'Ease off turns a moment early and tap Dash to snap cleanly out of a slide.',
+  meteor_shower: 'Keep moving out of red warning rings and lure chasing echoes straight into incoming strikes.',
+  glitch_portals: 'Spot both portals right away — they give you an instant escape when echoes trap you.',
 };
 
 const ABILITY_STRATEGY: Readonly<Record<AbilityId, string>> = {
-  rewind: 'Trigger right after tanking a hit or diving deep for a risky third shard to snap out and heal up to 12 HP.',
-  time_freeze: 'Ideal for dense Timelines 4–6 — pop it when pinned by multiple echoes or meteors to grab shards safely.',
-  ghost_mode: 'Use the phase window to cross right through crimson echoes and hazards, keeping your Pulse ready for after phase ends.',
-  magnetic_field: 'Passive stacker that drastically speeds up shard combos; compensate for the slightly slower Pulse with spacing.',
-  laser_beam: 'Aim cleanly down long sightlines, but remember your next timeline echo will fire that exact beam with identical range and stun.',
-  time_bomb: 'Drop mines on contested shard lanes; avoid placing them in paths you plan to camp in future timelines.',
-  teleport: 'Face open floor before blinking — the arrival shield lets you slip cleanly past clustered echoes.',
-  reflect: 'Passive safety net for surprise clone beams, bombs, or waves. Worth the slightly tighter Pulse radius in late runs.',
+  rewind: 'Trigger right after taking a hit or diving for a risky shard to snap back to safety and recover HP.',
+  time_freeze: 'Save for busy later timelines — freeze echoes and meteors to grab final shards cleanly.',
+  ghost_mode: 'Slip straight through echoes and hazards, then keep Pulse ready for when you turn solid again.',
+  magnetic_field: 'Collect shards effortlessly while moving fast; keep a little extra space since Pulse cools slower.',
+  laser_beam: 'Line up long shots carefully — your future echo will fire that same beam right back at you.',
+  time_bomb: 'Drop mines in crowded lanes, not in safe spots you plan to visit on the next timeline.',
+  teleport: 'Aim toward open floor before blinking so you arrive past clustered echoes with brief protection.',
+  reflect: 'Great insurance against surprise beams, blasts, and waves in tense late timelines.',
 };
 
 function fmtSec(ticks: number): string {
@@ -148,34 +148,29 @@ function renderAnomalyDemo(id: AnomalyId, accent: string): string {
 
 function buildAbilityStats(def: AbilityDefinition): string[] {
   const pills: string[] = [];
-  if (def.cooldownTicks > 0) pills.push(`CD ${fmtSec(def.cooldownTicks)}`);
-  if (def.reflectCooldownTicks) pills.push(`CD ${fmtSec(def.reflectCooldownTicks)}`);
-  if (def.durationTicks > 0) pills.push(`DUR ${fmtSec(def.durationTicks)}`);
-  if (def.beamDurationTicks) pills.push(`BEAM ${fmtSec(def.beamDurationTicks)}`);
-  if (def.fuseTicks) pills.push(`FUSE ${fmtSec(def.fuseTicks)}`);
-  if (def.stunTicks) pills.push(`STUN ${fmtSec(def.stunTicks)}`);
-  if (def.range) pills.push(`RNG ${def.range}px`);
-  if (def.blastRadius) pills.push(`RAD ${def.blastRadius}px`);
-  if (def.teleportDistance) pills.push(`BLINK ${def.teleportDistance}px`);
-  if (def.rewindTicks) pills.push(`BACK ${fmtSec(def.rewindTicks)}`);
-  if (def.rewindHeal) pills.push(`+${def.rewindHeal} HP`);
-  if (def.magnetRange) pills.push(`PULL ${def.magnetRange}px`);
-  if (def.damage) pills.push(`${def.damage} DMG`);
+  if (def.cooldownTicks > 0) pills.push(`Cooldown ${fmtSec(def.cooldownTicks)}`);
+  if (def.reflectCooldownTicks) pills.push(`Cooldown ${fmtSec(def.reflectCooldownTicks)}`);
+  if (def.durationTicks > 0) pills.push(`Lasts ${fmtSec(def.durationTicks)}`);
+  if (def.beamDurationTicks) pills.push(`Beam ${fmtSec(def.beamDurationTicks)}`);
+  if (def.fuseTicks) pills.push(`Fuse ${fmtSec(def.fuseTicks)}`);
+  if (def.stunTicks) pills.push(`Stuns ${fmtSec(def.stunTicks)}`);
+  if (def.rewindTicks) pills.push(`Rewinds ${fmtSec(def.rewindTicks)}`);
+  if (def.rewindHeal) pills.push(`Heals +${def.rewindHeal} HP`);
+  if (def.magnetRange) pills.push('Auto-pull');
+  if (def.damage) pills.push(`${def.damage} damage`);
   return pills;
 }
 
 function buildAnomalyStats(def: AnomalyDefinition): string[] {
   const pills: string[] = [];
-  if (def.blackHolePullRadius) pills.push(`RADIUS ${def.blackHolePullRadius}px`);
-  if (def.blackHolePullSpeed) pills.push(`PULL ${def.blackHolePullSpeed}/s`);
-  if (def.darknessRadius) pills.push(`BEAM ${def.darknessRadius}px`);
-  if (def.shrinkMaxInset) pills.push(`INSET ${def.shrinkMaxInset}px`);
-  if (def.iceDrag) pills.push(`DRAG ${def.iceDrag}`);
-  if (def.meteorIntervalTicks) pills.push(`EVERY ${fmtSec(def.meteorIntervalTicks)}`);
-  if (def.meteorWarnTicks) pills.push(`WARN ${fmtSec(def.meteorWarnTicks)}`);
-  if (def.meteorDamage) pills.push(`${def.meteorDamage} DMG`);
-  if (def.portalRadius) pills.push(`GATE ${def.portalRadius}px`);
-  if (def.portalCooldownTicks) pills.push(`REUSE ${fmtSec(def.portalCooldownTicks)}`);
+  if (def.blackHolePullSpeed) pills.push('Inward pull');
+  if (def.darknessRadius) pills.push('Limited vision');
+  if (def.shrinkMaxInset) pills.push('Closing walls');
+  if (def.iceDrag) pills.push('Slippery turns');
+  if (def.meteorIntervalTicks) pills.push(`Every ${fmtSec(def.meteorIntervalTicks)}`);
+  if (def.meteorWarnTicks) pills.push(`Warning ${fmtSec(def.meteorWarnTicks)}`);
+  if (def.meteorDamage) pills.push(`${def.meteorDamage} damage`);
+  if (def.portalCooldownTicks) pills.push(`Reuse ${fmtSec(def.portalCooldownTicks)}`);
   return pills;
 }
 
@@ -194,62 +189,61 @@ function renderBasicsSection(level: {
   echo: { contactDamage: GAME_CONFIG.cloneContactDamage, attackDamage: GAME_CONFIG.cloneAttackDamage, stunTicks: GAME_CONFIG.cloneStunTicks, nearMissCooldownTicks: GAME_CONFIG.nearMissCooldownTicks },
   scoring: { perShard: GAME_CONFIG.scorePerShard, perComboBonus: GAME_CONFIG.scorePerComboBonus, perNearMiss: GAME_CONFIG.scorePerNearMiss, perCloneStun: GAME_CONFIG.scorePerCloneStun, perTimelineClear: GAME_CONFIG.scorePerTimelineClear, perVictoryHpBonus: GAME_CONFIG.scorePerVictoryHpBonus },
 }): string {
-  const totalSec = level.timeline.durationSec * level.timeline.totalTimelines;
   const s = level.timeline.shardsPerTimeline;
   return `
     <div class="guide-section">
       <div class="guide-block">
-        <h3>CORE LOOP — ${level.name.toUpperCase()}</h3>
-        <p>Survive <strong>${level.timeline.totalTimelines} timelines</strong> (${totalSec}s total). Each timeline lasts <strong>${level.timeline.durationSec}s</strong> and spawns <strong>${s} energy shard${s === 1 ? '' : 's'}</strong>. Collect all ${s} before the timer hits zero to clear the timeline${level.isCampaign ? '' : ' and draft 1 of 3 ability cards'}.</p>
-        <p style="margin-top:8px;opacity:0.86"><strong>Campaign (Chapter 1: Awakening)</strong> introduces timelines, shards, abilities, rectangular arenas, and anomalies progressively across 10 stages. <strong>Classic Mode</strong> preserves the original full-arena run.</p>
+        <h3>HOW TO WIN</h3>
+        <p>Outlast <strong>${level.timeline.totalTimelines} timelines</strong> in a row. Each timeline gives you <strong>${level.timeline.durationSec}s</strong> to grab all <strong>${s} energy shard${s === 1 ? '' : 's'}</strong>. Every timeline you finish becomes a new challenge: your past run comes back to hunt you as a glowing echo.</p>
+        <p style="margin-top:8px;opacity:0.86"><strong>Campaign</strong> takes you through 20 handcrafted stages across Awakening and Reality Fracture. <strong>Classic</strong> drops you straight into the signature 6-timeline arcade showdown.</p>
       </div>
 
       <div class="guide-grid-2">
         <div class="guide-stat-box">
-          <span class="g-lbl t-em">VICTORY</span>
-          <p>Clear all ${level.timeline.totalTimelines} timelines with HP remaining. Remaining HP earns <strong>+${level.scoring.perVictoryHpBonus} PTS/HP</strong>.</p>
+          <span class="g-lbl t-em">TO VICTORY</span>
+          <p>Collect every shard in all ${level.timeline.totalTimelines} timelines with HP left. Extra HP turns into bonus score at the finish.</p>
         </div>
         <div class="guide-stat-box danger">
           <span class="g-lbl t-cr">DEFEAT</span>
-          <p>Lose all <strong>${level.player.maxHp} HP</strong> or fail to collect <strong>${s} shard${s === 1 ? '' : 's'}</strong> before the ${level.timeline.durationSec}s clock expires.</p>
+          <p>Running out of <strong>HP</strong> or letting the timer hit zero before grabbing the final shard ends the run.</p>
         </div>
       </div>
 
       <div class="guide-block">
-        <h3>HP, ECHOES &amp; HISTORICAL REPLAYS</h3>
+        <h3>WHAT TO KNOW</h3>
         <ul class="brief-list">
-          <li><span class="brief-ico t-em">${UI_ICONS.shield(14)}</span><span><strong>Persistent ${level.player.maxHp} HP:</strong> Damage carries between timelines. Brief spawn protection (${fmtSec(level.player.spawnShieldTicks)}) applies on every timeline start, plus ${fmtSec(level.player.hitInvulnTicks)} invulnerability after taking a hit.</span></li>
-          <li><span class="brief-ico t-cr">${UI_ICONS.echo(15)}</span><span><strong>Deterministic Past Selves:</strong> Each echo replays your exact recorded path, dashes, pulses, and offensive abilities (Laser Beam / Time Bomb) using the <strong>original historical parameters</strong> captured when you fired them — never your newer upgrades.</span></li>
-          <li><span class="brief-ico t-am">${UI_ICONS.bolt(14)}</span><span><strong>Echo Damage &amp; Stuns:</strong> Contact deals <strong>${level.echo.contactDamage} DMG</strong> and echo attacks deal <strong>${level.echo.attackDamage} DMG</strong>. Hitting an echo disables its damage for <strong>${fmtSec(level.echo.stunTicks)}</strong> without interrupting its recorded movement.</span></li>
+          <li><span class="brief-ico t-em">${UI_ICONS.shield(14)}</span><span><strong>Your HP Carries Over:</strong> Damage stays with you across timelines, so play clean early. You get a brief safety shield at the start of each timeline and right after taking a hit.</span></li>
+          <li><span class="brief-ico t-cr">${UI_ICONS.echo(15)}</span><span><strong>You Fight Your Past Self:</strong> Every echo repeats your exact moves, dashes, pulses, and offensive abilities from that timeline. Clean routes make later rounds much easier to read.</span></li>
+          <li><span class="brief-ico t-am">${UI_ICONS.bolt(14)}</span><span><strong>Stun to Create Space:</strong> Bumping an echo hurts, and echo attacks hit even harder. Landing a Pulse briefly stuns an echo so you can dash straight past it safely.</span></li>
         </ul>
       </div>
 
       <div class="guide-block">
         <h3>SCORING &amp; COMBOS</h3>
         <div class="guide-score-table">
-          <div><span>Shard Pickup</span><strong class="t-am">+${level.scoring.perShard}</strong></div>
-          <div><span>Combo Bonus (${fmtSec(level.timeline.comboWindowTicks)} window)</span><strong class="t-am">+${level.scoring.perComboBonus}</strong></div>
-          <div><span>Near-Miss (${fmtSec(level.echo.nearMissCooldownTicks)} CD/echo)</span><strong class="t-em">+${level.scoring.perNearMiss}</strong></div>
-          <div><span>Echo Stunned</span><strong class="t-em">+${level.scoring.perCloneStun}</strong></div>
-          <div><span>Timeline Clear</span><strong class="t-em">+${level.scoring.perTimelineClear}</strong></div>
-          <div><span>Victory HP Bonus</span><strong class="t-em">+${level.scoring.perVictoryHpBonus}/HP</strong></div>
+          <div><span>Grab a Shard</span><strong class="t-am">+${level.scoring.perShard}</strong></div>
+          <div><span>Quick Chain Bonus</span><strong class="t-am">+${level.scoring.perComboBonus}</strong></div>
+          <div><span>Close Call (Near-Miss)</span><strong class="t-em">+${level.scoring.perNearMiss}</strong></div>
+          <div><span>Stun an Echo</span><strong class="t-em">+${level.scoring.perCloneStun}</strong></div>
+          <div><span>Clear a Timeline</span><strong class="t-em">+${level.scoring.perTimelineClear}</strong></div>
+          <div><span>Remaining HP Bonus</span><strong class="t-em">+${level.scoring.perVictoryHpBonus}/HP</strong></div>
         </div>
       </div>
 
       <div class="guide-block">
-        <h3>REALITY FRACTURE (CHAPTER 2)</h3>
+        <h3>CHAPTER 2 TWISTS</h3>
         <ul class="brief-list">
           ${FRACTURE_MECHANICS.map(
-            (m) => `<li><span class="brief-ico" style="color:${m.accent}">◆</span><span><strong>${m.name}:</strong> ${m.description}</span></li>`
+            (m) => `<li><span class="brief-ico" style="color:${m.accent}">◆</span><span><strong>${m.name}:</strong> ${m.id === 'paradox_boss' ? 'A three-phase boss built from your own past runs.' : m.description}</span></li>`
           ).join('')}
         </ul>
       </div>
 
       <div class="guide-block">
-        <h3>CURSED ABILITIES</h3>
+        <h3>HIGH-RISK CURSED POWERS</h3>
         <ul class="brief-list">
           ${CURSED_ABILITIES.map(
-            (c) => `<li><span class="brief-ico" style="color:${c.accent}">✦</span><span><strong>${c.name} (${c.kind.toUpperCase()}):</strong> ${c.effectText} <em style="color:#fb7185">Drawback: ${c.drawbackText}</em></span></li>`
+            (c) => `<li><span class="brief-ico" style="color:${c.accent}">✦</span><span><strong>${c.name} (${c.kind.toUpperCase()}):</strong> ${c.effectText} <em style="color:#fb7185">Cost: ${c.drawbackText}</em></span></li>`
           ).join('')}
         </ul>
       </div>
@@ -257,9 +251,9 @@ function renderBasicsSection(level: {
       <div class="guide-block">
         <h3>SURVIVAL STRATEGY</h3>
         <ul class="brief-list">
-          <li><span class="brief-ico t-em">${UI_ICONS.play(13)}</span><span><strong>Plan for your future self:</strong> Clean, predictable loops in Timeline 1–2 create safer echoes to dodge in Timelines 4–6.</span></li>
-          <li><span class="brief-ico t-am">${UI_ICONS.shard(13)}</span><span><strong>Chain shards fast:</strong> Grabbing the next shard within ${fmtSec(GAME_CONFIG.comboWindowTicks)} stacks your combo multiplier and clears the clock early.</span></li>
-          <li><span class="brief-ico t-cr">${UI_ICONS.warning(13)}</span><span><strong>Stun lanes, don't fight everything:</strong> Pulse (${fmtSec(GAME_CONFIG.attackCooldownTicks)} CD) lets you safely pass through stunned echoes while rushing the final shard.</span></li>
+          <li><span class="brief-ico t-em">${UI_ICONS.play(13)}</span><span><strong>Think one timeline ahead:</strong> Smooth, wide loops early on mean predictable echoes you can easily outmaneuver later.</span></li>
+          <li><span class="brief-ico t-am">${UI_ICONS.shard(13)}</span><span><strong>Chain shards together:</strong> Grabbing the next shard quickly builds your combo and beats the clock with time to spare.</span></li>
+          <li><span class="brief-ico t-cr">${UI_ICONS.warning(13)}</span><span><strong>Stun and run:</strong> You don't need to fight every echo — Pulse opens a safe lane so you can steal the final shard and escape.</span></li>
         </ul>
       </div>
     </div>
@@ -270,25 +264,24 @@ function renderControlsSection(): string {
   return `
     <div class="guide-section">
       <div class="guide-block">
-        <h3>DESKTOP KEYBOARD</h3>
+        <h3>KEYBOARD CONTROLS</h3>
         <div class="guide-key-grid">
-          <div><kbd>WASD</kbd> / <kbd>ARROWS</kbd><span>Move ship</span></div>
-          <div><kbd>SPACE</kbd> / <kbd>F</kbd> / <kbd>J</kbd><span>Radial Pulse (${fmtSec(GAME_CONFIG.attackCooldownTicks)} CD)</span></div>
-          <div><kbd>SHIFT</kbd> / <kbd>K</kbd><span>Dash burst (${fmtSec(GAME_CONFIG.dashCooldownTicks)} CD)</span></div>
-          <div><kbd>E</kbd> / <kbd>Q</kbd> / <kbd>L</kbd><span>Active Ability</span></div>
-          <div><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd><span>Draft ability card</span></div>
+          <div><kbd>WASD</kbd> / <kbd>ARROWS</kbd><span>Steer your ship</span></div>
+          <div><kbd>SPACE</kbd> / <kbd>F</kbd> / <kbd>J</kbd><span>Pulse (${fmtSec(GAME_CONFIG.attackCooldownTicks)} cooldown)</span></div>
+          <div><kbd>SHIFT</kbd> / <kbd>K</kbd><span>Dash (${fmtSec(GAME_CONFIG.dashCooldownTicks)} cooldown)</span></div>
+          <div><kbd>E</kbd> / <kbd>Q</kbd> / <kbd>L</kbd><span>Use active ability</span></div>
+          <div><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd><span>Pick ability card</span></div>
           <div><kbd>ESC</kbd> / <kbd>P</kbd><span>Pause / resume</span></div>
         </div>
       </div>
 
       <div class="guide-block">
-        <h3>PORTRAIT &amp; LANDSCAPE SUPPORT</h3>
+        <h3>TOUCH &amp; MOBILE</h3>
         <ul class="brief-list">
-          <li><span class="brief-ico t-em">${UI_ICONS.rotatePhone(14)}</span><span><strong>Two Full Orientations:</strong> Play in <strong>Portrait</strong> (big arena above stacked 2-tier thumb controls) or rotate to <strong>Landscape</strong> (centered square arena with Joystick and action cluster on opposite sides).</span></li>
-          <li><span class="brief-ico t-am">${UI_ICONS.sliders(14)}</span><span><strong>Custom HUD Editor:</strong> Open <strong>CONFIG → Customize Controls</strong> to drag Joystick, Pulse, Dash, and Ability anywhere (over or outside the arena), tune size &amp; opacity, test multitouch live, and save separate <strong>Portrait</strong> and <strong>Landscape</strong> profiles.</span></li>
-          <li><span class="brief-ico t-em">${UI_ICONS.play(13)}</span><span><strong>Simultaneous Input &amp; Cooldown Rings:</strong> Move with the circular joystick while tapping <strong>PULSE</strong>, <strong>DASH</strong>, and your active <strong>ABILITY</strong> independently. Circular SVG arcs track cooldown recovery live.</span></li>
-          <li><span class="brief-ico t-sl">${UI_ICONS.settings(13)}</span><span><strong>Safe Areas &amp; Left-Handed:</strong> Layouts store normalized coordinates so they adapt across screen sizes, stay inside safe areas, warn on overlapping targets, and mirror cleanly with <strong>Left-Handed</strong> mode.</span></li>
-          <li><span class="brief-ico t-em">${UI_ICONS.shield(13)}</span><span><strong>Orientation Safety:</strong> Rotating mid-run resizes the arena and clears stale touch pointers without restarting, losing HP, resetting timers, or corrupting replay data.</span></li>
+          <li><span class="brief-ico t-em">${UI_ICONS.rotatePhone(14)}</span><span><strong>Play Your Way:</strong> Use landscape for the widest view with the joystick on one side and action buttons on the other. Rotating mid-run pauses cleanly so you never lose progress.</span></li>
+          <li><span class="brief-ico t-am">${UI_ICONS.sliders(14)}</span><span><strong>Move Buttons Anywhere:</strong> Open <strong>Settings → Customize Controls</strong> to reposition and resize the joystick, Pulse, Dash, and Ability buttons to fit your hands.</span></li>
+          <li><span class="brief-ico t-em">${UI_ICONS.play(13)}</span><span><strong>Watch the Rings:</strong> Steer with your thumb while tapping Pulse, Dash, and Ability freely. Each button shows a glowing ring as it recharges.</span></li>
+          <li><span class="brief-ico t-sl">${UI_ICONS.settings(13)}</span><span><strong>Left-Handed Option:</strong> Flip the entire control layout effortlessly in Settings.</span></li>
         </ul>
       </div>
 
@@ -296,12 +289,12 @@ function renderControlsSection(): string {
         <h3>ABILITY SLOTS</h3>
         <div class="guide-grid-2">
           <div class="guide-stat-box">
-            <span class="g-lbl t-em">ACTIVE SLOT (MAX 1)</span>
-            <p>Bound to the extra <strong>ABILITY</strong> button / <kbd>E</kbd>. Picking another active ability replaces the current one so mobile controls stay uncluttered.</p>
+            <span class="g-lbl t-em">ACTIVE SLOT (1)</span>
+            <p>Triggered with the <strong>ABILITY</strong> button or <kbd>E</kbd>. Picking a new active power replaces your current one to keep controls crisp.</p>
           </div>
           <div class="guide-stat-box">
-            <span class="g-lbl t-am">PASSIVE SLOTS (STACK)</span>
-            <p><strong>Magnetic Field</strong> and <strong>Reflect</strong> trigger automatically alongside your active ability. Magnetic Field stacks pull range.</p>
+            <span class="g-lbl t-am">PASSIVE SLOTS</span>
+            <p><strong>Magnetic Field</strong> and <strong>Reflect</strong> work automatically alongside your active ability, and Magnetic Field stacks even stronger.</p>
           </div>
         </div>
       </div>
@@ -333,7 +326,7 @@ function renderAbilitiesSection(): string {
         <div class="guide-pills">${stats}</div>
         <div class="guide-entry-meta">
           <span><strong>Trade-off:</strong> ${escapeHtml(def.tradeoff)}</span>
-          <span><strong>Tip:</strong> ${escapeHtml(ABILITY_STRATEGY[id])}</span>
+          <span><strong>How to use:</strong> ${escapeHtml(ABILITY_STRATEGY[id])}</span>
         </div>
       </article>
     `;
@@ -341,7 +334,7 @@ function renderAbilitiesSection(): string {
 
   return `
     <div class="guide-section">
-      <p class="guide-intro">All <strong>${ALL_ABILITY_IDS.length}</strong> abilities generated directly from <code>ABILITY_REGISTRY</code>. Draft 1 of 3 after clearing each timeline.</p>
+      <p class="guide-intro">Pick 1 of 3 powers between timelines to shape your run. Offensive powers make you deadlier — and your future echoes deadlier too.</p>
       <div class="guide-card-grid">${cards}</div>
     </div>
   `;
@@ -359,14 +352,14 @@ function renderAnomaliesSection(): string {
           <span class="guide-entry-ico">${ANOMALY_ICONS[id](18)}</span>
           <div class="guide-entry-title">
             <strong>${escapeHtml(def.name)}</strong>
-            <span class="guide-entry-kind">TIMELINE 2–6</span>
+            <span class="guide-entry-kind">ARENA HAZARD</span>
           </div>
         </div>
         <div class="guide-demo">${renderAnomalyDemo(id, def.accent)}</div>
         <p class="guide-entry-desc">${escapeHtml(def.description)}</p>
         <div class="guide-pills">${stats}</div>
         <div class="guide-entry-meta">
-          <span><strong>Counter:</strong> ${escapeHtml(STRATEGY_TIPS[id])}</span>
+          <span><strong>How to survive:</strong> ${escapeHtml(STRATEGY_TIPS[id])}</span>
         </div>
       </article>
     `;
@@ -374,7 +367,7 @@ function renderAnomaliesSection(): string {
 
   return `
     <div class="guide-section">
-      <p class="guide-intro">All <strong>${ALL_ANOMALY_IDS.length}</strong> anomalies generated directly from <code>ANOMALY_REGISTRY</code>. One random anomaly activates on every timeline after Timeline 1; shards always remain reachable.</p>
+      <p class="guide-intro">After Timeline 1, the arena twists with a hazard each round. Shards always stay reachable — read the threat and adapt your route.</p>
       <div class="guide-card-grid">${cards}</div>
     </div>
   `;
@@ -394,7 +387,7 @@ export function renderGuideMarkup(activeTab: GuideTabId): string {
     { id: 'basics', label: 'BASICS' },
     { id: 'controls', label: 'CONTROLS' },
     { id: 'abilities', label: 'ABILITIES' },
-    { id: 'anomalies', label: 'ANOMALIES' },
+    { id: 'anomalies', label: 'HAZARDS' },
   ];
   const tabsHtml = tabs
     .map(
@@ -407,7 +400,7 @@ export function renderGuideMarkup(activeTab: GuideTabId): string {
     <div class="blade guide-blade panel-enter">
       <div class="blade-head guide-head">
         <div>
-          <span class="blade-kicker">CODEX // FIELD MANUAL</span>
+          <span class="blade-kicker">PILOT HANDBOOK</span>
           <h2>GUIDE</h2>
         </div>
         <button class="icon-close" type="button" data-action="back" aria-label="Back">${UI_ICONS.back(18)}</button>
