@@ -8,11 +8,11 @@ import type {} from '@capawesome/capacitor-live-update';
 function resolveOtaPublicKey(): string | undefined {
   const fromEnv = process.env.OTA_PUBLIC_KEY?.trim();
   if (fromEnv) {
-    return fromEnv.replace(/\\n/g, '\n');
+    return fromEnv.replace(/\\n/g, '\n').replace(/\r\n?/g, '\n').trim();
   }
   const keyFile = path.resolve(process.cwd(), 'config', 'ota-public.pem');
   if (fs.existsSync(keyFile)) {
-    const content = fs.readFileSync(keyFile, 'utf8').trim();
+    const content = fs.readFileSync(keyFile, 'utf8').replace(/\r\n?/g, '\n').trim();
     if (content.includes('BEGIN PUBLIC KEY')) {
       return content;
     }
