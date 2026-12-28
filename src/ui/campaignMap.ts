@@ -73,11 +73,11 @@ interface ChapterBanner {
   xEnd: number;
 }
 
-const TRACK_HEIGHT = 270;
+const TRACK_HEIGHT = 264;
 const NODE_STEP_X = 114;
 const GATE_GAP_X = 152;
-const START_PAD_X = 88;
-const END_PAD_X = 96;
+const START_PAD_X = 108;
+const END_PAD_X = 112;
 
 /** Continuous horizontal wave coordinates across all chapters with a transition gate between chapters. */
 function buildJourneyLayout(snap: CampaignSnapshot): {
@@ -105,13 +105,13 @@ function buildJourneyLayout(snap: CampaignSnapshot): {
         chapterName: chapter.name,
         unlocked: isChapterUnlocked(chIdx, snap),
         x: gateX,
-        y: TRACK_HEIGHT * 0.54,
+        y: TRACK_HEIGHT * 0.52,
       });
       cursorX += GATE_GAP_X;
     }
 
     const xStart = cursorX;
-    const wavePattern = [0.64, 0.42, 0.36, 0.54, 0.68, 0.46, 0.34, 0.52, 0.66, 0.44];
+    const wavePattern = [0.58, 0.42, 0.36, 0.50, 0.61, 0.44, 0.35, 0.49, 0.60, 0.43];
 
     lvls.forEach((lvl, i) => {
       const x = cursorX;
