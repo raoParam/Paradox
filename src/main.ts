@@ -343,7 +343,18 @@ screens = createScreens({
   },
 });
 
-root.append(screens.hud, controls.root, screens.overlay, hudEditor.root);
+const portraitGate = document.createElement('div');
+portraitGate.className = 'portrait-gate';
+portraitGate.setAttribute('role', 'status');
+portraitGate.innerHTML = `
+  <div class="portrait-gate-card">
+    <div class="portrait-gate-icon" aria-hidden="true">↻</div>
+    <h2>ROTATE TO LANDSCAPE</h2>
+    <p>PARADOX is built for landscape play. Turn your device sideways to enter the arena.</p>
+  </div>
+`;
+
+root.append(screens.hud, controls.root, screens.overlay, hudEditor.root, portraitGate);
 
 // Prevent accidental scrolling, pull-to-refresh, or pinch-zoom during gameplay or HUD editing
 const preventGesture = (e: Event) => {

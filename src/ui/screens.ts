@@ -1,5 +1,4 @@
 import { clearHighScores, loadHighScores, saveSettings } from '../game/state.ts';
-import { dismissRotationHint, isRotationHintDismissed } from '../game/hudLayout.ts';
 import type { OtaStatusSnapshot } from '../game/ota.ts';
 import type { LobbyDemoMode } from '../game/lobbyDemo.ts';
 import type {
@@ -31,6 +30,9 @@ import {
   getDailyLoginStatus,
   type AtomicRunRewardSummary,
 } from '../game/progression/economy.ts';
+import { getEquippedCosmeticDef } from '../game/progression/cosmetics.ts';
+import { computeRank, loadPlayerProfile } from '../game/progression/profile.ts';
+import { drawShipGeometry } from '../game/renderer.ts';
 
 export interface ScreensActions {
   onPlay: () => void;
@@ -272,128 +274,140 @@ export function createScreens(actions: ScreensActions): ScreensView {
   };
 
   const renderMainMenu = () => {
-    overlay.className = `overlay lobby-mode${bootPlayed ? '' : ' lobby-boot'}`;
+    overlay.className = `overlay lobby-mode lobby-v2${bootPlayed ? '' : ' lobby-boot'}`;
     otaVersionEl = null;
     otaStateEl = null;
     otaCheckBtn = null;
     bootPlayed = true;
-    const scores = loadHighScores();
-    const bestScore = scores.length > 0 ? scores[0].score : 0;
     const demoState = actions.getLobbyDemoState();
+    const profile = loadPlayerProfile();
+    const rank = computeRank(profile.xp);
+    const balance = getChrononBalance();
+    const dailyReady = getDailyLoginStatus().canClaim;
+    const clearedTotal = loadCampaignSnapshot().completedLevelIds.filter((id) =>
+      getAllCampaignLevelIds().includes(id)
+    ).length;
+    const totalLevels = getTotalCampaignLevels();
+    const activeEv = getActiveSeasonalEvents()[0] ?? null;
+    const daily = generateDailyChallenge();
+    const dailyDone = isDailyChallengeClaimed(daily.dateKey);
 
     overlay.innerHTML = `
       <div class="lobby-artwork" aria-hidden="true"></div>
-      <div class="lobby-stage" data-tap-pass="1">
-        <div class="lobby-column">
-          <div class="brand-lockup">
-            <div class="brand-eyebrow stagger-1">
-              <span class="eyebrow-bar" aria-hidden="true"></span>
-              <span>POWER &amp; CHAOS</span>
-            </div>
-            <h1 class="hero-wordmark" aria-label="PARADOX" data-text="PARADOX">
-              ${buildStaggeredTitle('PARADOX')}
-            </h1>
-            <p class="hero-sub stagger-2">FIGHT YOUR PAST</p>
-          </div>
+      <div class="lobby-v2-shell" data-tap-pass="1">
+        <header class="lobby-topbar">
+          <button class="lobby-id-chip" type="button" data-action="profile" aria-label="Open Player Profile">
+            <span class="lobby-avatar-mini"><canvas width="36" height="36" data-lobby-avatar aria-hidden="true"></canvas></span>
+            <span class="lobby-id-meta">
+              <strong>${escapeHtml(profile.username)}</strong>
+              <small style="color:${rank.current.accent}">R${rank.current.index} · ${escapeHtml(rank.current.name)}</small>
+            </span>
+            <span class="lobby-id-xp">
+              <span class="lobby-xp-bar"><span style="width:${Math.round(rank.progressRatio * 100)}%;background:${rank.current.accent}"></span></span>
+            </span>
+          </button>
 
-          <div class="hero-stats stagger-3">
-            <div class="hero-stat"><strong class="t-em">${String(loadCampaignSnapshot().completedLevelIds.filter((id) => getAllCampaignLevelIds().includes(id)).length).padStart(2, '0')}/${getTotalCampaignLevels()}</strong><span>CAMPAIGN</span></div>
-            <span class="hero-stat-sep" aria-hidden="true"></span>
-            <button class="hero-stat hero-stat-btn" type="button" data-action="profile-pill" aria-label="Open Profile and Chronons Wallet">
-              <strong class="t-am">${getChrononBalance().toLocaleString()} CR${getDailyLoginStatus().canClaim ? ' •' : ''}</strong>
-              <span>${getDailyLoginStatus().canClaim ? 'DAILY READY' : 'CHRONONS'}</span>
+          <div class="lobby-top-right">
+            <button class="lobby-cr-pill" type="button" data-action="profile-pill" aria-label="Chronons Balance">
+              <strong class="t-am">${balance.toLocaleString()} <small>CR</small></strong>
+              ${dailyReady ? '<span class="lobby-dot-ping" title="Daily reward ready"></span>' : ''}
             </button>
+            <button class="replay-toggle hidden" type="button" data-action="toggle-demo" aria-label="Switch background replay"></button>
             ${
-              bestScore > 0
-                ? `<span class="hero-stat-sep" aria-hidden="true"></span>
-                   <div class="hero-stat"><strong class="t-cr">${bestScore}</strong><span>BEST</span></div>`
+              actions.isFullscreenSupported
+                ? `<button class="fullscreen-btn" type="button" data-action="fullscreen" aria-label="Enter Fullscreen">${
+                    actions.isFullscreenActive() ? UI_ICONS.fullscreenExit(15) : UI_ICONS.fullscreenEnter(15)
+                  }</button>`
                 : ''
             }
           </div>
+        </header>
 
-          <div class="hero-controls stagger-4">
-            <button class="arcade-play" type="button" data-action="play">
-              <span class="arcade-play-glow" aria-hidden="true"></span>
-              <span class="arcade-play-core">
-                ${UI_ICONS.play(16)}
-                <span>PLAY</span>
-              </span>
-            </button>
+        <main class="lobby-v2-main" data-tap-pass="1">
+          <section class="lobby-hero-zone" data-tap-pass="1">
+            <div class="brand-lockup">
+              <h1 class="hero-wordmark" aria-label="PARADOX" data-text="PARADOX">
+                ${buildStaggeredTitle('PARADOX')}
+              </h1>
+              <p class="hero-sub stagger-2">FIGHT YOUR PAST</p>
+            </div>
 
-            <nav class="arcade-nav" aria-label="Main Menu">
-              <button class="arcade-nav-item" type="button" data-action="campaign">
-                ${UI_ICONS.echo(15)}<span>CAMPAIGN</span>
+            <div class="lobby-primary-actions stagger-3">
+              <button class="arcade-play lobby-play-hero" type="button" data-action="play">
+                <span class="arcade-play-glow" aria-hidden="true"></span>
+                <span class="arcade-play-core">
+                  ${UI_ICONS.play(18)}
+                  <span>PLAY</span>
+                </span>
               </button>
-              <button class="arcade-nav-item" type="button" data-action="classic">
-                ${UI_ICONS.bolt(15)}<span>CLASSIC</span>
+
+              <div class="lobby-mode-row">
+                <button class="lobby-mode-btn" type="button" data-action="campaign">
+                  ${UI_ICONS.echo(15)}
+                  <span class="lm-meta">
+                    <strong>CAMPAIGN</strong>
+                    <small>${clearedTotal}/${totalLevels} CLEARED</small>
+                  </span>
+                </button>
+                <button class="lobby-mode-btn classic" type="button" data-action="classic">
+                  ${UI_ICONS.bolt(15)}
+                  <span class="lm-meta">
+                    <strong>CLASSIC</strong>
+                    <small>ARCADE SURVIVAL</small>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <aside class="lobby-side-zone stagger-4">
+            <div class="lobby-live-panel">
+              <button class="lobby-event-tile daily" type="button" data-action="daily-challenge" style="--mc-accent:#fbbf24">
+                <span class="let-tag">DAILY CHALLENGE</span>
+                <strong>${escapeHtml(daily.title)}</strong>
+                <small>${dailyDone ? 'COMPLETED' : `+${daily.rewardChronons} CR · +${daily.rewardXp} XP`}</small>
               </button>
-              <button class="arcade-nav-item" type="button" data-action="store">
-                ${UI_ICONS.play(13)}<span>STORE</span>
+              ${
+                activeEv
+                  ? `<button class="lobby-event-tile event" type="button" data-action="seasonal-event" style="--mc-accent:${activeEv.accent}">
+                      <span class="let-tag">LIVE EVENT</span>
+                      <strong>${escapeHtml(activeEv.name)}</strong>
+                      <small>${escapeHtml(activeEv.featuredAnomalyId.replace('_', ' ').toUpperCase())}</small>
+                    </button>`
+                  : ''
+              }
+            </div>
+
+            <nav class="lobby-dock" aria-label="Secondary Navigation">
+              <button class="lobby-dock-btn" type="button" data-action="store">
+                ${UI_ICONS.play(14)}<span>STORE</span>
               </button>
-              <button class="arcade-nav-item" type="button" data-action="collection">
-                ${UI_ICONS.shield(15)}<span>COLLECTION</span>
+              <button class="lobby-dock-btn" type="button" data-action="collection">
+                ${UI_ICONS.shield(14)}<span>COLLECTION</span>
               </button>
-              <button class="arcade-nav-item" type="button" data-action="profile">
-                ${UI_ICONS.scores(15)}<span>PROFILE</span>
-              </button>
-              <button class="arcade-nav-item" type="button" data-action="howto">
-                ${UI_ICONS.guide(15)}<span>GUIDE</span>
-              </button>
-              <button class="arcade-nav-item" type="button" data-action="scores">
-                ${UI_ICONS.scores(15)}<span>SCORES</span>
-              </button>
-              <button class="arcade-nav-item" type="button" data-action="settings">
-                ${UI_ICONS.settings(15)}<span>CONFIG</span>
+              <button class="lobby-dock-btn" type="button" data-action="scores">
+                ${UI_ICONS.scores(14)}<span>SCORES</span>
               </button>
             </nav>
-
-            ${(() => {
-              const activeEv = getActiveSeasonalEvents()[0] ?? null;
-              const daily = generateDailyChallenge();
-              const dailyDone = isDailyChallengeClaimed(daily.dateKey);
-              return `
-                <div class="lobby-cards-strip">
-                  <button class="lobby-mini-card" type="button" data-action="daily-challenge" style="--mc-accent:#fbbf24">
-                    <span>DAILY · ${escapeHtml(daily.dateKey.slice(5))}</span>
-                    <strong>${escapeHtml(daily.title)}</strong>
-                    <small>${dailyDone ? 'COMPLETED' : `+${daily.rewardChronons} CR · +${daily.rewardXp} XP`}</small>
-                  </button>
-                  ${
-                    activeEv
-                      ? `<button class="lobby-mini-card" type="button" data-action="seasonal-event" style="--mc-accent:${activeEv.accent}">
-                          <span>EVENT · LIVE</span>
-                          <strong>${escapeHtml(activeEv.name)}</strong>
-                          <small>${escapeHtml(activeEv.featuredAnomalyId.replace('_', ' ').toUpperCase())}</small>
-                        </button>`
-                      : ''
-                  }
-                </div>
-              `;
-            })()}
-          </div>
-        </div>
-
-        <div class="lobby-corner-actions">
-          <button class="replay-toggle hidden" type="button" data-action="toggle-demo" aria-label="Switch background replay"></button>
-          ${
-            actions.isFullscreenSupported
-              ? `<button class="fullscreen-btn" type="button" data-action="fullscreen" aria-label="Enter Fullscreen">${
-                  actions.isFullscreenActive() ? UI_ICONS.fullscreenExit(15) : UI_ICONS.fullscreenEnter(15)
-                }</button>`
-              : ''
-          }
-        </div>
-        ${
-          !isRotationHintDismissed()
-            ? `<div class="rotation-hint" data-rotation-hint role="note">
-                 ${UI_ICONS.rotatePhone(14)}
-                 <span>TRY LANDSCAPE</span>
-                 <button class="rotation-hint-close" type="button" data-action="dismiss-rotate" aria-label="Dismiss rotation hint">&times;</button>
-               </div>`
-            : ''
-        }
+          </aside>
+        </main>
       </div>
     `;
+
+    // Render live equipped ship avatar inside top-bar identity chip
+    const avatarCv = overlay.querySelector<HTMLCanvasElement>('[data-lobby-avatar]');
+    if (avatarCv) {
+      const shipDef = getEquippedCosmeticDef('ship');
+      const ctx = avatarCv.getContext('2d');
+      if (ctx && shipDef.ship) {
+        ctx.clearRect(0, 0, avatarCv.width, avatarCv.height);
+        ctx.save();
+        ctx.translate(avatarCv.width / 2, avatarCv.height / 2);
+        ctx.rotate(-0.45);
+        drawShipGeometry(ctx, shipDef.ship.kind, 11, shipDef.ship.primary, shipDef.ship.core, shipDef.ship.core);
+        ctx.restore();
+      }
+    }
 
     replayChipEl = overlay.querySelector<HTMLButtonElement>('[data-action="toggle-demo"]');
     lobbyFullscreenBtn = overlay.querySelector<HTMLButtonElement>('[data-action="fullscreen"]');
@@ -403,11 +417,6 @@ export function createScreens(actions: ScreensActions): ScreensView {
     lobbyFullscreenBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
       actions.onToggleFullscreen();
-    });
-    overlay.querySelector('[data-action="dismiss-rotate"]')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      dismissRotationHint();
-      overlay.querySelector('[data-rotation-hint]')?.remove();
     });
     overlay.querySelector('[data-action="play"]')?.addEventListener('click', actions.onPlay);
     overlay.querySelector('[data-action="daily-challenge"]')?.addEventListener('click', () => {
@@ -438,18 +447,9 @@ export function createScreens(actions: ScreensActions): ScreensView {
       currentModal = 'profile';
       swapView(renderProfile);
     });
-    overlay.querySelector('[data-action="howto"]')?.addEventListener('click', () => {
-      currentModal = 'howto';
-      swapView(renderHowTo);
-    });
     overlay.querySelector('[data-action="scores"]')?.addEventListener('click', () => {
       currentModal = 'scores';
       swapView(renderHighScores);
-    });
-    overlay.querySelector('[data-action="settings"]')?.addEventListener('click', () => {
-      settingsOrigin = 'main';
-      currentModal = 'settings';
-      swapView(renderSettings);
     });
     replayChipEl?.addEventListener('click', () => {
       if (actions.getLobbyDemoState().hasSaved) {
@@ -477,6 +477,15 @@ export function createScreens(actions: ScreensActions): ScreensView {
       onBack: () => {
         currentModal = 'main';
         swapView(renderMainMenu);
+      },
+      onOpenGuide: () => {
+        currentModal = 'howto';
+        swapView(renderHowTo);
+      },
+      onOpenSettings: () => {
+        settingsOrigin = 'main';
+        currentModal = 'settings';
+        swapView(renderSettings);
       },
     });
   };
@@ -828,77 +837,79 @@ export function createScreens(actions: ScreensActions): ScreensView {
     const activeLvl = actions.getActiveLevel();
     const nextLvl = victory && activeLvl.isCampaign ? getNextCampaignLevel(activeLvl.id) : null;
     const reasonText = victory
-      ? `Loop severed. All ${snap.totalTimelines} timeline${snap.totalTimelines === 1 ? '' : 's'} survived against your past selves.`
+      ? `All ${snap.totalTimelines} timeline${snap.totalTimelines === 1 ? '' : 's'} cleared.`
       : st.endReason === 'missed_shards'
-        ? `Timeline collapsed — ${st.shardsCollectedInTimeline}/${snap.shardsRequired} shards secured.`
-        : 'Signal lost — HP reached zero.';
+        ? `${st.shardsCollectedInTimeline}/${snap.shardsRequired} shards secured.`
+        : 'Hull breached — HP reached zero.';
+
+    const reward = actions.getLastRewardSummary();
+    const starsHtml =
+      activeLvl.isCampaign && victory && reward
+        ? `<div class="end-stars" aria-label="${reward.starsEarned} of 3 stars">
+            ${Array.from({ length: 3 }, (_, i) => `<span class="cmp-star${i < reward.starsEarned ? ' on' : ''}" style="--si:${i}">★</span>`).join('')}
+          </div>`
+        : '';
 
     overlay.innerHTML = `
-      <div class="end-stage panel-enter">
+      <div class="end-stage end-landscape panel-enter">
         <div class="end-ring" aria-hidden="true"></div>
-        <div class="end-head">
-          <span class="blade-kicker ${victory ? 't-em' : 't-cr'}">${victory ? 'LOOP BROKEN' : 'GAME OVER'}${activeLvl.name ? ` · ${escapeHtml(activeLvl.name.toUpperCase())}` : ''}</span>
-          <h2 class="end-title">${victory ? 'VICTORY' : 'PARADOX'}</h2>
-          ${st.newHighScore ? `<span class="new-best-pill">NEW HIGH SCORE</span>` : ''}
-          <p class="blade-note">${reasonText}</p>
+        <div class="end-col-left">
+          <div class="end-head">
+            <span class="blade-kicker ${victory ? 't-em' : 't-cr'}">${victory ? 'STAGE CLEARED' : 'RUN ENDED'}${activeLvl.name ? ` · ${escapeHtml(activeLvl.name.toUpperCase())}` : ''}</span>
+            <h2 class="end-title">${victory ? 'VICTORY' : 'DEFEAT'}</h2>
+            ${st.newHighScore ? `<span class="new-best-pill">NEW BEST</span>` : ''}
+            <p class="blade-note">${reasonText}</p>
+          </div>
+          ${starsHtml}
+          <div class="end-score-hero">
+            <strong>${st.score}</strong>
+            <span>SCORE</span>
+          </div>
         </div>
 
-        <div class="end-score-hero">
-          <strong>${st.score}</strong>
-          <span>FINAL SCORE</span>
-        </div>
-
-        ${(() => {
-          const reward = actions.getLastRewardSummary();
-          if (!reward) return '';
-          const starsHtml =
-            activeLvl.isCampaign && victory
-              ? `<div class="end-stars" aria-label="${reward.starsEarned} of 3 stars">
-                  ${Array.from({ length: 3 }, (_, i) => `<span class="cmp-star${i < reward.starsEarned ? ' on' : ''}" style="--si:${i}">★</span>`).join('')}
-                </div>`
-              : '';
-          const itemsHtml = reward.lineItems
-            .map(
-              (item, idx) =>
-                `<div class="end-rw-row" style="--ri:${idx}"><span>${escapeHtml(item.label)}</span><strong>+${item.amount} CR</strong></div>`
-            )
-            .join('');
-          return `
-            <div class="end-rewards">
-              ${starsHtml}
-              ${itemsHtml}
-              <div class="end-rw-total">
-                <span>+${reward.xpGained} XP</span>
-                <strong>${reward.totalChrononsAwarded > 0 ? `+${reward.totalChrononsAwarded} CR · ` : ''}BAL ${reward.newBalance.toLocaleString()} CR</strong>
-              </div>
-            </div>
-          `;
-        })()}
-
-        <div class="end-metrics">
-          <div><span>TIMELINES</span><strong>${st.timelinesSurvived}/${snap.totalTimelines}</strong></div>
-          <div><span>SHARDS</span><strong>${st.shardsCollectedTotal}</strong></div>
-          <div><span>HP LEFT</span><strong>${st.hpRemaining}</strong></div>
-          <div><span>NEAR MISS</span><strong>${st.nearMisses}</strong></div>
-          <div><span>MAX COMBO</span><strong>x${Math.max(1, st.maxCombo)}</strong></div>
-          <div><span>STUNNED</span><strong>${st.clonesDisabled}</strong></div>
-        </div>
-
-        <div class="blade-actions-row end-actions">
+        <div class="end-col-right">
           ${
-            nextLvl
-              ? `<button class="arcade-play compact" type="button" data-action="next-level">
-                  <span class="arcade-play-glow" aria-hidden="true"></span>
-                  <span class="arcade-play-core">${UI_ICONS.play(13)}<span>NEXT LEVEL</span></span>
-                </button>`
-              : `<button class="arcade-play compact" type="button" data-action="restart">
-                  <span class="arcade-play-glow" aria-hidden="true"></span>
-                  <span class="arcade-play-core">${UI_ICONS.restart(14)}<span>${victory ? 'PLAY AGAIN' : 'RETRY'}</span></span>
-                </button>`
+            reward
+              ? `<div class="end-rewards">
+                  ${reward.lineItems
+                    .map(
+                      (item, idx) =>
+                        `<div class="end-rw-row" style="--ri:${idx}"><span>${escapeHtml(item.label)}</span><strong>+${item.amount} CR</strong></div>`
+                    )
+                    .join('')}
+                  <div class="end-rw-total">
+                    <span>+${reward.xpGained} XP</span>
+                    <strong>${reward.totalChrononsAwarded > 0 ? `+${reward.totalChrononsAwarded} CR · ` : ''}${reward.newBalance.toLocaleString()} CR</strong>
+                  </div>
+                </div>`
+              : ''
           }
-          ${nextLvl ? `<button class="blade-cta" type="button" data-action="restart">RETRY</button>` : ''}
-          ${activeLvl.isCampaign ? `<button class="blade-cta" type="button" data-action="campaign-map">MAP</button>` : ''}
-          <button class="blade-cta" type="button" data-action="menu">LOBBY</button>
+
+          <div class="end-metrics">
+            <div><span>TIMELINES</span><strong>${st.timelinesSurvived}/${snap.totalTimelines}</strong></div>
+            <div><span>SHARDS</span><strong>${st.shardsCollectedTotal}</strong></div>
+            <div><span>HP LEFT</span><strong>${st.hpRemaining}</strong></div>
+            <div><span>NEAR MISS</span><strong>${st.nearMisses}</strong></div>
+            <div><span>COMBO</span><strong>x${Math.max(1, st.maxCombo)}</strong></div>
+            <div><span>STUNS</span><strong>${st.clonesDisabled}</strong></div>
+          </div>
+
+          <div class="blade-actions-row end-actions">
+            ${
+              nextLvl
+                ? `<button class="arcade-play compact" type="button" data-action="next-level">
+                    <span class="arcade-play-glow" aria-hidden="true"></span>
+                    <span class="arcade-play-core">${UI_ICONS.play(13)}<span>NEXT</span></span>
+                  </button>`
+                : `<button class="arcade-play compact" type="button" data-action="restart">
+                    <span class="arcade-play-glow" aria-hidden="true"></span>
+                    <span class="arcade-play-core">${UI_ICONS.restart(14)}<span>${victory ? 'AGAIN' : 'RETRY'}</span></span>
+                  </button>`
+            }
+            ${nextLvl ? `<button class="blade-cta" type="button" data-action="restart">RETRY</button>` : ''}
+            ${activeLvl.isCampaign ? `<button class="blade-cta" type="button" data-action="campaign-map">MAP</button>` : ''}
+            <button class="blade-cta" type="button" data-action="menu">LOBBY</button>
+          </div>
         </div>
       </div>
     `;

@@ -14,6 +14,7 @@ import {
   updatePlayerUsername,
 } from '../game/progression/profile.ts';
 import { ACHIEVEMENTS, REWARD_CONFIG } from '../game/progression/rewardsConfig.ts';
+import { drawShipGeometry } from '../game/renderer.ts';
 import { UI_ICONS } from './icons.ts';
 
 function escapeHtml(str: string): string {
@@ -31,6 +32,8 @@ function escapeHtml(str: string): string {
 export interface ProfileScreenCallbacks {
   onBack: () => void;
   onBalanceChange?: () => void;
+  onOpenGuide?: () => void;
+  onOpenSettings?: () => void;
 }
 
 export function renderProfileScreenInto(
@@ -39,6 +42,20 @@ export function renderProfileScreenInto(
 ): void {
   let feedbackMsg = '';
 
+  const drawAvatarCanvas = () => {
+    const cv = container.querySelector<HTMLCanvasElement>('[data-prof-avatar]');
+    if (!cv) return;
+    const shipDef = getEquippedCosmeticDef('ship');
+    const ctx = cv.getContext('2d');
+    if (!ctx || !shipDef.ship) return;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.save();
+    ctx.translate(cv.width / 2, cv.height / 2);
+    ctx.rotate(-0.45);
+    drawShipGeometry(ctx, shipDef.ship.kind, 20, shipDef.ship.primary, shipDef.ship.core, shipDef.ship.core);
+    ctx.restore();
+  };
+
   const draw = () => {
     const save = loadUnifiedSave();
     const profile = loadPlayerProfile();
@@ -46,7 +63,7 @@ export function renderProfileScreenInto(
     const balance = getChrononBalance();
     const daily = getDailyLoginStatus();
     const classic = loadClassicRecord();
-    const txs = getRecentTransactions(8);
+    const txs = getRecentTransactions(6);
     const banner = getEquippedCosmeticDef('banner');
     const winRate =
       profile.runsPlayed > 0
@@ -56,38 +73,57 @@ export function renderProfileScreenInto(
     const streakDisplay = daily.streak > 0 && streakMod === 0 ? 7 : streakMod;
 
     container.innerHTML = `
-      <div class="modal-sheet modal-sheet-wide prof-sheet">
+      <div class="modal-sheet modal-sheet-wide prof-sheet prof-v2">
         <div class="sheet-head">
           <div class="cmp-title-wrap">
-            <span class="eyebrow">IDENTITY // LOCAL</span>
-            <h2 class="sheet-title">PLAYER PROFILE</h2>
+            <span class="eyebrow">PILOT</span>
+            <h2 class="sheet-title">PROFILE</h2>
           </div>
-          <button class="sheet-close" type="button" data-prof-back>${UI_ICONS.back(13)}<span>LOBBY</span></button>
+          <div class="cmp-head-actions">
+            ${
+              callbacks.onOpenGuide
+                ? `<button class="sheet-action-btn" type="button" data-prof-guide>${UI_ICONS.guide(13)}<span>GUIDE</span></button>`
+                : ''
+            }
+            ${
+              callbacks.onOpenSettings
+                ? `<button class="sheet-action-btn" type="button" data-prof-settings>${UI_ICONS.settings(13)}<span>SETTINGS</span></button>`
+                : ''
+            }
+            <button class="sheet-close" type="button" data-prof-back>${UI_ICONS.back(13)}<span>LOBBY</span></button>
+          </div>
         </div>
 
-        <div class="prof-scroll">
-          <div class="prof-hero-grid">
-            <div class="prof-card prof-identity" style="border-color:${banner.banner?.border ?? 'rgba(148,163,184,0.28)'};background:${banner.banner?.gradient ?? 'rgba(7,11,18,0.84)'};box-shadow:0 0 22px ${banner.banner?.glow ?? 'transparent'}">
-              <div class="prof-banner-tag" style="color:${banner.accent}">${escapeHtml(banner.banner?.badge ?? 'STANDARD')} · ${escapeHtml(banner.name.toUpperCase())}</div>
-              <form class="prof-name-row" data-prof-name-form>
-                <input
-                  type="text"
-                  maxlength="18"
-                  class="prof-name-input"
-                  value="${escapeHtml(profile.username)}"
-                  aria-label="Player Username"
-                  data-prof-name-input
-                />
-                <button class="sheet-action-btn" type="submit">SAVE</button>
-              </form>
-              <div class="prof-rank-row">
-                <span class="prof-rank-badge" style="color:${rank.current.accent};border-color:${rank.current.accent}66">
-                  RANK ${rank.current.index} · ${escapeHtml(rank.current.name)}
-                </span>
-                <span class="prof-xp-label">${profile.xp} XP${rank.next ? ` / ${rank.next.minXp}` : ' (MAX)'}</span>
-              </div>
-              <div class="prof-xp-track">
-                <div class="prof-xp-fill" style="width:${Math.round(rank.progressRatio * 100)}%;background:${rank.current.accent}"></div>
+        <div class="prof-v2-grid">
+          <div class="prof-v2-left">
+            <div class="prof-card prof-identity" style="border-color:${banner.banner?.border ?? 'rgba(0,245,160,0.32)'};background:${banner.banner?.gradient ?? 'rgba(7,12,20,0.88)'};box-shadow:0 0 24px ${banner.banner?.glow ?? 'transparent'}">
+              <div class="prof-identity-row">
+                <div class="prof-avatar-box" style="border-color:${banner.accent}88">
+                  <canvas width="72" height="72" data-prof-avatar aria-hidden="true"></canvas>
+                </div>
+                <div class="prof-id-body">
+                  <div class="prof-banner-tag" style="color:${banner.accent}">${escapeHtml(banner.banner?.badge ?? 'PILOT')}</div>
+                  <form class="prof-name-row" data-prof-name-form>
+                    <input
+                      type="text"
+                      maxlength="18"
+                      class="prof-name-input"
+                      value="${escapeHtml(profile.username)}"
+                      aria-label="Player Username"
+                      data-prof-name-input
+                    />
+                    <button class="sheet-action-btn accent" type="submit">SAVE</button>
+                  </form>
+                  <div class="prof-rank-row">
+                    <span class="prof-rank-badge" style="color:${rank.current.accent};border-color:${rank.current.accent}66">
+                      RANK ${rank.current.index} · ${escapeHtml(rank.current.name)}
+                    </span>
+                    <span class="prof-xp-label">${profile.xp} XP${rank.next ? ` / ${rank.next.minXp}` : ' MAX'}</span>
+                  </div>
+                  <div class="prof-xp-track">
+                    <div class="prof-xp-fill" style="width:${Math.round(rank.progressRatio * 100)}%;background:${rank.current.accent}"></div>
+                  </div>
+                </div>
               </div>
               <div class="prof-sub-meta">
                 <span>PLAYTIME <strong>${formatPlaytime(profile.totalPlaytimeSec)}</strong></span>
@@ -97,7 +133,7 @@ export function renderProfileScreenInto(
 
             <div class="prof-card prof-wallet">
               <div class="prof-wallet-top">
-                <span class="eyebrow">CHRONONS BALANCE</span>
+                <span class="eyebrow">CHRONONS</span>
                 <strong class="prof-cr-val">${balance.toLocaleString()} <small>CR</small></strong>
               </div>
               <div class="prof-streak-track" aria-label="7-day login streak">
@@ -112,10 +148,10 @@ export function renderProfileScreenInto(
                 <span class="prof-daily-meta">
                   ${
                     daily.clockRollback
-                      ? 'CLOCK CHECK — WAIT UNTIL NEXT DAY'
+                      ? 'CLOCK PAUSED'
                       : daily.canClaim
                         ? `+${REWARD_CONFIG.dailyLogin.dailyChronons} CR READY`
-                        : `STREAK: ${daily.streak} DAY${daily.streak === 1 ? '' : 'S'}`
+                        : `STREAK · ${daily.streak}D`
                   }
                 </span>
                 <button
@@ -124,61 +160,63 @@ export function renderProfileScreenInto(
                   data-prof-claim
                   ${daily.canClaim ? '' : 'disabled'}
                 >
-                  <span class="arcade-play-core">${daily.canClaim ? 'CLAIM DAILY' : 'CLAIMED'}</span>
+                  <span class="arcade-play-core">${daily.canClaim ? 'CLAIM' : 'CLAIMED'}</span>
                 </button>
               </div>
               ${feedbackMsg ? `<div class="prof-feedback">${escapeHtml(feedbackMsg)}</div>` : ''}
             </div>
           </div>
 
-          <div class="prof-stats-grid">
-            <div><span>RUNS</span><strong>${profile.runsPlayed}</strong></div>
-            <div><span>WIN RATE</span><strong>${winRate}%</strong></div>
-            <div><span>SHARDS</span><strong>${profile.totalShards}</strong></div>
-            <div><span>STUNS</span><strong>${profile.totalStuns}</strong></div>
-            <div><span>NEAR MISS</span><strong>${profile.totalNearMisses}</strong></div>
-            <div><span>MAX COMBO</span><strong>x${Math.max(1, profile.maxCombo)}</strong></div>
-            <div><span>TIMELINES</span><strong>${profile.totalTimelinesCleared}</strong></div>
-            <div><span>CLASSIC WINS</span><strong>${classic.victories}</strong></div>
-          </div>
-
-          <div class="prof-bottom-grid">
-            <div class="prof-card">
-              <h3 class="prof-section-title">ACHIEVEMENTS (${save.progression.unlockedAchievementIds.length}/${ACHIEVEMENTS.length})</h3>
-              <div class="prof-ach-list">
-                ${ACHIEVEMENTS.map((ach) => {
-                  const unlocked = save.progression.unlockedAchievementIds.includes(ach.id);
-                  return `
-                    <div class="prof-ach-row${unlocked ? ' unlocked' : ''}">
-                      <span class="prof-ach-ico">${unlocked ? '✓' : '·'}</span>
-                      <div class="prof-ach-meta">
-                        <strong>${escapeHtml(ach.name)}</strong>
-                        <small>${escapeHtml(ach.description)}</small>
-                      </div>
-                      <span class="prof-ach-cr">+${ach.rewardChronons} CR</span>
-                    </div>
-                  `;
-                }).join('')}
-              </div>
+          <div class="prof-v2-right">
+            <div class="prof-stats-grid">
+              <div><span>RUNS</span><strong>${profile.runsPlayed}</strong></div>
+              <div><span>WIN RATE</span><strong>${winRate}%</strong></div>
+              <div><span>SHARDS</span><strong>${profile.totalShards}</strong></div>
+              <div><span>STUNS</span><strong>${profile.totalStuns}</strong></div>
+              <div><span>NEAR MISS</span><strong>${profile.totalNearMisses}</strong></div>
+              <div><span>COMBO</span><strong>x${Math.max(1, profile.maxCombo)}</strong></div>
+              <div><span>TIMELINES</span><strong>${profile.totalTimelinesCleared}</strong></div>
+              <div><span>CLASSIC W</span><strong>${classic.victories}</strong></div>
             </div>
 
-            <div class="prof-card">
-              <h3 class="prof-section-title">RECENT LEDGER</h3>
-              <div class="prof-tx-list">
-                ${
-                  txs.length === 0
-                    ? `<p class="blade-note">No Chronon transactions recorded yet.</p>`
-                    : txs
-                        .map(
-                          (t) => `
-                        <div class="prof-tx-row">
-                          <span class="prof-tx-reason">${escapeHtml(t.reason)}</span>
-                          <strong class="${t.amount >= 0 ? 't-em' : 't-cr'}">${t.amount >= 0 ? '+' : ''}${t.amount} CR</strong>
+            <div class="prof-bottom-grid">
+              <div class="prof-card">
+                <h3 class="prof-section-title">ACHIEVEMENTS · ${save.progression.unlockedAchievementIds.length}/${ACHIEVEMENTS.length}</h3>
+                <div class="prof-ach-list">
+                  ${ACHIEVEMENTS.map((ach) => {
+                    const unlocked = save.progression.unlockedAchievementIds.includes(ach.id);
+                    return `
+                      <div class="prof-ach-row${unlocked ? ' unlocked' : ''}">
+                        <span class="prof-ach-ico">${unlocked ? '✓' : '·'}</span>
+                        <div class="prof-ach-meta">
+                          <strong>${escapeHtml(ach.name)}</strong>
+                          <small>${escapeHtml(ach.description)}</small>
                         </div>
-                      `
-                        )
-                        .join('')
-                }
+                        <span class="prof-ach-cr">+${ach.rewardChronons} CR</span>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <div class="prof-card">
+                <h3 class="prof-section-title">ACTIVITY</h3>
+                <div class="prof-tx-list">
+                  ${
+                    txs.length === 0
+                      ? `<p class="blade-note">No rewards yet.</p>`
+                      : txs
+                          .map(
+                            (t) => `
+                          <div class="prof-tx-row">
+                            <span class="prof-tx-reason">${escapeHtml(t.reason)}</span>
+                            <strong class="${t.amount >= 0 ? 't-em' : 't-cr'}">${t.amount >= 0 ? '+' : ''}${t.amount} CR</strong>
+                          </div>
+                        `
+                          )
+                          .join('')
+                  }
+                </div>
               </div>
             </div>
           </div>
@@ -186,13 +224,17 @@ export function renderProfileScreenInto(
       </div>
     `;
 
+    drawAvatarCanvas();
+
     container.querySelector('[data-prof-back]')?.addEventListener('click', callbacks.onBack);
+    container.querySelector('[data-prof-guide]')?.addEventListener('click', () => callbacks.onOpenGuide?.());
+    container.querySelector('[data-prof-settings]')?.addEventListener('click', () => callbacks.onOpenSettings?.());
     container.querySelector('[data-prof-name-form]')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const input = container.querySelector<HTMLInputElement>('[data-prof-name-input]');
       if (!input) return;
       const saved = updatePlayerUsername(input.value);
-      feedbackMsg = `Saved username: ${saved}`;
+      feedbackMsg = `Callsign updated: ${saved}`;
       draw();
     });
     container.querySelector('[data-prof-claim]')?.addEventListener('click', () => {
@@ -200,11 +242,11 @@ export function renderProfileScreenInto(
       if (res.claimed) {
         feedbackMsg =
           res.streakBonusChronons > 0
-            ? `Claimed +${res.baseChronons} CR + ${res.streakBonusChronons} CR 7-day bonus!`
-            : `Claimed +${res.baseChronons} CR (Day ${res.streak} streak)`;
+            ? `+${res.baseChronons} CR + ${res.streakBonusChronons} CR streak bonus!`
+            : `+${res.baseChronons} CR claimed (Day ${res.streak})`;
         callbacks.onBalanceChange?.();
       } else if (res.reason === 'clock_rollback') {
-        feedbackMsg = 'Clock rollback detected — daily reward paused.';
+        feedbackMsg = 'Daily reward paused — check device clock.';
       } else {
         feedbackMsg = 'Already claimed today.';
       }
