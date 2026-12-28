@@ -60,10 +60,23 @@ export function recordHighScore(
   isNewBest: boolean;
 } {
   const existing = loadHighScores();
+  const storage = safeStorage();
+  const save = storage ? loadUnifiedSave(storage) : null;
   const scoped = levelMeta?.levelId
     ? existing.filter((e) => e.levelId === levelMeta.levelId)
     : existing;
-  const prevBest = scoped.length > 0 ? Math.max(...scoped.map((e) => e.score)) : 0;
+  const lbBest = scoped.length > 0 ? Math.max(...scoped.map((e) => e.score)) : 0;
+  let persistentBest = 0;
+  if (save && levelMeta?.levelId) {
+    const id = levelMeta.levelId;
+    persistentBest = Math.max(
+      save.progression.levelRecords[id]?.bestScore ?? 0,
+      save.progression.dailyRecords[id]?.bestScore ?? 0,
+      save.progression.eventRecords[id]?.bestScore ?? 0,
+      id === 'core-loop-v1' ? (save.progression.classicRecord?.bestScore ?? 0) : 0
+    );
+  }
+  const prevBest = Math.max(lbBest, persistentBest);
   const entry: HighScoreEntry = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     score: stats.score,
@@ -86,7 +99,6 @@ export function recordHighScore(
     })
     .slice(0, MAX_HIGH_SCORES);
 
-  const storage = safeStorage();
   if (storage) {
     try {
       storage.setItem(SCORES_KEY, JSON.stringify(merged));

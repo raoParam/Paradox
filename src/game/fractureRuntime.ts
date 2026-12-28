@@ -49,6 +49,7 @@ export class FractureRuntime {
   public secondaryAnomalyId: AnomalyId | null = null;
   public boss: ParadoxBossEntity | null = null;
   public equippedCursed: CursedAbilityId | null = null;
+  public glassMirrorOriginalMaxHp: number | null = null;
 
   public reset(): void {
     this.exhaustedAbilityIds = [];
@@ -61,6 +62,7 @@ export class FractureRuntime {
     this.secondaryAnomalyId = null;
     this.boss = null;
     this.equippedCursed = null;
+    this.glassMirrorOriginalMaxHp = null;
   }
 
   /**

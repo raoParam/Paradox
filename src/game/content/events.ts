@@ -201,8 +201,10 @@ export function getSeasonalEventProgress(
   storage?: StorageLike | null
 ): { runs: number; victories: number; claimedMilestones: string[] } {
   const save = loadUnifiedSave(storage);
-  const rec = save.progression.eventRecords[eventId];
-  const ev = SEASONAL_EVENTS.find((e) => e.id === eventId);
+  const ev = SEASONAL_EVENTS.find((e) => e.id === eventId || e.levelConfig.id === eventId);
+  const rec = ev
+    ? (save.progression.eventRecords[ev.levelConfig.id] ?? save.progression.eventRecords[ev.id])
+    : save.progression.eventRecords[eventId];
   const claimed = ev
     ? ev.milestones
         .map((m) => m.id)

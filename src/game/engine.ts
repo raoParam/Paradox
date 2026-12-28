@@ -1446,6 +1446,8 @@ export class ParadoxSimulation {
       if (lc.activated) {
         p.hp = Math.max(1, Math.min(p.maxHp, lc.restoreHp));
         p.invulnTicks = 90;
+        this.lastChanceTicksRemaining = lc.durationTicks;
+        this.timeDebtBonusTicks += lc.durationTicks;
         this.flashColor = '#22d3ee';
         this.flashAlpha = 0.35;
         this.spawnFloatingText(p.x, p.y - 44, 'LAST CHANCE!', '#22d3ee');
@@ -1526,11 +1528,21 @@ export class ParadoxSimulation {
   public equipCursedAbility(id: CursedAbilityId): boolean {
     const pool = this.level.fracture?.cursedPool;
     if (!pool || !pool.includes(id)) return false;
-    const applied = this.fracture.applyCursedAbility(id, this.player.hp, this.player.maxHp);
-    this.player.maxHp = applied.maxHpAfter;
-    this.player.hp = applied.hpAfter;
+    // Restore previous Glass Mirror max HP penalty before switching
+    if (this.fracture.glassMirrorOriginalMaxHp !== null) {
+      this.player.maxHp = this.fracture.glassMirrorOriginalMaxHp;
+      this.fracture.glassMirrorOriginalMaxHp = null;
+    }
+    const def = cursedAbilityRegistry.get(id);
+    this.fracture.equippedCursed = id;
+    if (id === 'glass_mirror' && def.maxHpPenaltyRatio) {
+      this.fracture.glassMirrorOriginalMaxHp = this.player.maxHp;
+      this.player.maxHp = Math.max(10, Math.round(this.player.maxHp * (1 - def.maxHpPenaltyRatio)));
+      this.player.hp = Math.min(this.player.hp, this.player.maxHp);
+    }
+    // Blood Surge HP cost applies strictly on cast inside triggerCursedAbility()
     this.cursedCooldownTicks = 0;
-    this.cursedCooldownMaxTicks = Math.max(1, cursedAbilityRegistry.get(id)?.cooldownTicks ?? 1);
+    this.cursedCooldownMaxTicks = Math.max(1, def.cooldownTicks ?? 1);
     return true;
   }
 
@@ -1689,6 +1701,10 @@ export class ParadoxSimulation {
       this.activeAbilityId = null;
       this.passiveAbilities = [];
       this.player.reflectReady = false;
+      if (this.fracture.glassMirrorOriginalMaxHp !== null) {
+        this.player.maxHp = this.fracture.glassMirrorOriginalMaxHp;
+        this.fracture.glassMirrorOriginalMaxHp = null;
+      }
       this.fracture.equippedCursed = null;
       this.fracture.cursedVulnerabilityTicks = 0;
       this.cursedCooldownTicks = 0;

@@ -505,6 +505,154 @@ function safeParse(raw: string | null): unknown {
   }
 }
 
+function mergeLevelRecord(a: LevelRecordV2, b: LevelRecordV2): LevelRecordV2 {
+  const newer = Date.parse(b.lastPlayedIso || '') > Date.parse(a.lastPlayedIso || '') ? b : a;
+  const bestTime =
+    a.bestTimeSec === null
+      ? b.bestTimeSec
+      : b.bestTimeSec === null
+        ? a.bestTimeSec
+        : Math.min(a.bestTimeSec, b.bestTimeSec);
+  return {
+    attempts: Math.max(a.attempts, b.attempts),
+    victories: Math.max(a.victories, b.victories),
+    bestScore: Math.max(a.bestScore, b.bestScore),
+    bestTimeSec: bestTime,
+    bestHp: Math.max(a.bestHp, b.bestHp),
+    bestStars: Math.max(a.bestStars, b.bestStars),
+    completed: a.completed || b.completed,
+    lastPlayedIso: newer.lastPlayedIso,
+  };
+}
+
+function mergeLevelRecordMaps(
+  a: Record<string, LevelRecordV2>,
+  b: Record<string, LevelRecordV2>
+): Record<string, LevelRecordV2> {
+  const out: Record<string, LevelRecordV2> = { ...a };
+  for (const [k, v] of Object.entries(b)) {
+    out[k] = out[k] ? mergeLevelRecord(out[k], v) : v;
+  }
+  return out;
+}
+
+/**
+ * Reconciles two SaveDataV4 snapshots when an OTA rollback mirror (v3/v2) has been
+ * updated more recently than v4, preserving newer settings, purchases, wallet, and progression.
+ */
+export function reconcileRollbackSaves(base: SaveDataV4, mirror: SaveDataV4): SaveDataV4 {
+  const baseMs = Date.parse(base.updatedAtIso || '');
+  const mirrorMs = Date.parse(mirror.updatedAtIso || '');
+  const newer = Number.isFinite(mirrorMs) && (!Number.isFinite(baseMs) || mirrorMs > baseMs) ? mirror : base;
+  const older = newer === mirror ? base : mirror;
+
+  const unionStr = (x: string[], y: string[]) => Array.from(new Set([...x, ...y]));
+  const clearedAt = newer.clearedHighScoresAtIso ?? older.clearedHighScoresAtIso;
+
+  return {
+    schemaVersion: SAVE_SCHEMA_VERSION,
+    updatedAtIso: newer.updatedAtIso,
+    clearedHighScoresAtIso: clearedAt,
+    settings: newer.settings,
+    highScores: mergeHighScores(newer.highScores, older.highScores, clearedAt),
+    hudLayouts: newer.hudLayouts,
+    hints: {
+      rotationDismissed: newer.hints.rotationDismissed || older.hints.rotationDismissed,
+    },
+    lastRecording: newer.lastRecording ?? older.lastRecording,
+    progression: {
+      selectedLevelId: newer.progression.selectedLevelId,
+      selectedAvatarId: newer.progression.selectedAvatarId ?? older.progression.selectedAvatarId,
+      unlockedAchievementIds: unionStr(
+        newer.progression.unlockedAchievementIds,
+        older.progression.unlockedAchievementIds
+      ),
+      ownedCosmeticIds: unionStr(
+        newer.progression.ownedCosmeticIds,
+        older.progression.ownedCosmeticIds
+      ),
+      equippedCosmetics: {
+        ...older.progression.equippedCosmetics,
+        ...newer.progression.equippedCosmetics,
+      },
+      wallet: {
+        ...older.progression.wallet,
+        ...newer.progression.wallet,
+        chronons: Math.max(
+          newer.progression.wallet.chronons ?? 0,
+          older.progression.wallet.chronons ?? 0
+        ),
+      },
+      unlockedLevelIds: unionStr(
+        newer.progression.unlockedLevelIds,
+        older.progression.unlockedLevelIds
+      ),
+      completedLevelIds: unionStr(
+        newer.progression.completedLevelIds,
+        older.progression.completedLevelIds
+      ),
+      levelRecords: mergeLevelRecordMaps(
+        older.progression.levelRecords,
+        newer.progression.levelRecords
+      ),
+      dailyRecords: mergeLevelRecordMaps(
+        older.progression.dailyRecords,
+        newer.progression.dailyRecords
+      ),
+      eventRecords: mergeLevelRecordMaps(
+        older.progression.eventRecords,
+        newer.progression.eventRecords
+      ),
+      classicRecord: mergeLevelRecord(
+        older.progression.classicRecord,
+        newer.progression.classicRecord
+      ),
+      profile: {
+        username: newer.progression.profile.username,
+        xp: Math.max(newer.progression.profile.xp, older.progression.profile.xp),
+        totalPlaytimeSec: Math.max(
+          newer.progression.profile.totalPlaytimeSec,
+          older.progression.profile.totalPlaytimeSec
+        ),
+        runsPlayed: Math.max(newer.progression.profile.runsPlayed, older.progression.profile.runsPlayed),
+        victories: Math.max(newer.progression.profile.victories, older.progression.profile.victories),
+        defeats: Math.max(newer.progression.profile.defeats, older.progression.profile.defeats),
+        totalShards: Math.max(newer.progression.profile.totalShards, older.progression.profile.totalShards),
+        totalStuns: Math.max(newer.progression.profile.totalStuns, older.progression.profile.totalStuns),
+        totalNearMisses: Math.max(
+          newer.progression.profile.totalNearMisses,
+          older.progression.profile.totalNearMisses
+        ),
+        maxCombo: Math.max(newer.progression.profile.maxCombo, older.progression.profile.maxCombo),
+        totalTimelinesCleared: Math.max(
+          newer.progression.profile.totalTimelinesCleared,
+          older.progression.profile.totalTimelinesCleared
+        ),
+      },
+      dailyLogin:
+        Date.parse(mirror.progression.dailyLogin.lastClaimDateKey ?? '') >
+        Date.parse(base.progression.dailyLogin.lastClaimDateKey ?? '')
+          ? mirror.progression.dailyLogin
+          : newer.progression.dailyLogin,
+      economy: {
+        transactions: newer.progression.economy.transactions,
+        processedTxIds: unionStr(
+          newer.progression.economy.processedTxIds,
+          older.progression.economy.processedTxIds
+        ),
+        processedRunIds: unionStr(
+          newer.progression.economy.processedRunIds,
+          older.progression.economy.processedRunIds
+        ),
+        claimedRewardIds: unionStr(
+          newer.progression.economy.claimedRewardIds,
+          older.progression.economy.claimedRewardIds
+        ),
+      },
+    },
+  };
+}
+
 export function loadUnifiedSave(storage?: StorageLike | null): SaveDataV4 {
   const s = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
   if (!s) return createDefaultSaveData();
@@ -518,36 +666,45 @@ export function loadUnifiedSave(storage?: StorageLike | null): SaveDataV4 {
     const legacyHints = safeParse(s.getItem(LEGACY_KEYS.hints));
     const legacyRecording = safeParse(s.getItem(LEGACY_KEYS.recording));
 
-    const candidate =
-      v4Raw && typeof v4Raw === 'object' && (v4Raw as { schemaVersion?: unknown }).schemaVersion === 4
-        ? v4Raw
-        : v3Raw && typeof v3Raw === 'object' && (v3Raw as { schemaVersion?: unknown }).schemaVersion === 3
-          ? v3Raw
-          : v2Raw && typeof v2Raw === 'object' && (v2Raw as { schemaVersion?: unknown }).schemaVersion === 2
-            ? v2Raw
-            : null;
+    const validCandidates: Array<{ raw: Record<string, unknown>; migrated: SaveDataV4 }> = [];
+    for (const [raw, ver] of [
+      [v4Raw, 4],
+      [v3Raw, 3],
+      [v2Raw, 2],
+    ] as const) {
+      if (raw && typeof raw === 'object' && (raw as { schemaVersion?: unknown }).schemaVersion === ver) {
+        validCandidates.push({
+          raw: raw as Record<string, unknown>,
+          migrated: migrateSaveData(raw),
+        });
+      }
+    }
 
-    if (candidate) {
-      const migrated = migrateSaveData(candidate);
+    if (validCandidates.length > 0) {
+      let reconciled = validCandidates[0].migrated;
+      for (let i = 1; i < validCandidates.length; i++) {
+        reconciled = reconcileRollbackSaves(reconciled, validCandidates[i].migrated);
+      }
+      const primaryRaw = validCandidates[0].raw;
       if (legacyScores.length > 0) {
-        migrated.highScores = mergeHighScores(
-          migrated.highScores,
+        reconciled.highScores = mergeHighScores(
+          reconciled.highScores,
           legacyScores,
-          migrated.clearedHighScoresAtIso
+          reconciled.clearedHighScoresAtIso
         );
       }
-      if (!('settings' in candidate) && legacySettings) {
-        migrated.settings = sanitizeSettings(legacySettings);
+      if (!('settings' in primaryRaw) && legacySettings) {
+        reconciled.settings = sanitizeSettings(legacySettings);
       }
       if (
-        !('hudLayouts' in candidate) &&
+        !('hudLayouts' in primaryRaw) &&
         legacyLayouts &&
         typeof legacyLayouts === 'object' &&
         (legacyLayouts as HudLayouts).version === 1
       ) {
-        migrated.hudLayouts = legacyLayouts as HudLayouts;
+        reconciled.hudLayouts = legacyLayouts as HudLayouts;
       }
-      return migrated;
+      return reconciled;
     }
 
     return migrateSaveData(null, {

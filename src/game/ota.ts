@@ -546,6 +546,9 @@ export class OtaManager {
     if (!options.manual && this.getCurrentScreen() === 'playing') {
       return this.getStatus();
     }
+    if (options.manual) {
+      this.dismissedBundleId = null;
+    }
 
     this.checkInFlight = true;
     this.emit({ kind: 'checking', message: 'Checking for updates…' });

@@ -68,6 +68,29 @@ const syncBodyEffectClasses = (lowEffects: boolean, reducedMotion: boolean) => {
 
 const initialLevel = getLevelById(getLatestUnlockedCampaignLevelId());
 
+const maybeShowOtaPrompt = (status: ReturnType<typeof otaManager.getStatus>) => {
+  if (
+    status.isNative &&
+    engine.sim.screen === 'menu' &&
+    !otaPromptEl &&
+    (status.kind === 'update_available' || status.kind === 'incompatible')
+  ) {
+    const id = status.availableUpdate?.bundleId ?? status.kind;
+    if (id === otaDismissedBundleId || id === otaManager.getDismissedBundleId()) return;
+    otaPromptEl = renderOtaUpdateModal(root, status, {
+      onApproveDownload: () => {
+        otaPromptEl = null;
+        void otaManager.approveAndDownloadUpdate(status.availableUpdate ?? undefined);
+      },
+      onLater: () => {
+        otaPromptEl = null;
+        otaDismissedBundleId = id;
+        otaManager.dismissAvailableUpdate(id);
+      },
+    });
+  }
+};
+
 const engine = new ParadoxEngine(
   canvas,
   {
@@ -80,6 +103,9 @@ const engine = new ParadoxEngine(
       controls.setVisible(screen === 'playing');
       if (screen === 'menu') {
         if (!document.hidden && !hudEditor?.isOpen()) lobbyDemo.start();
+        if (typeof otaManager !== 'undefined') {
+          maybeShowOtaPrompt(otaManager.getStatus());
+        }
       } else {
         lobbyDemo.stop();
       }
@@ -90,22 +116,57 @@ const engine = new ParadoxEngine(
     onRunStarted: ({ levelId, seed }) => {
       activeRunId = `${levelId}-${Date.now()}-${seed}`;
       lastRewardSummary = null;
-      recordCampaignAttempt(levelId);
+      if (engine.getLevel().isCampaign) {
+        recordCampaignAttempt(levelId);
+      }
     },
     onRunEnded: ({ victory, stats }) => {
       const level = engine.getLevel();
       const runId = activeRunId || `${level.id}-${Date.now()}`;
-      lastRewardSummary = applyRunCompletionAtomic(runId, level, stats, victory);
+      let summary = applyRunCompletionAtomic(runId, level, stats, victory);
       if (victory && level.chapterId === 'daily-challenge') {
-        // Bind reward strictly to the original challenge date captured at launch
         const target = activeDailyChallenge && activeDailyChallenge.levelConfig.id === level.id
           ? activeDailyChallenge
           : generateDailyChallenge();
-        claimDailyChallengeReward(target);
+        const dailyRes = claimDailyChallengeReward(target);
+        if (dailyRes.claimed) {
+          summary = {
+            ...summary,
+            totalChrononsAwarded: summary.totalChrononsAwarded + target.rewardChronons,
+            xpGained: summary.xpGained + target.rewardXp,
+            newBalance: dailyRes.balance,
+            lineItems: [
+              ...summary.lineItems,
+              {
+                label: `DAILY CHALLENGE (${target.dateKey})`,
+                amount: target.rewardChronons,
+                category: 'milestone',
+              },
+            ],
+          };
+        }
       }
       if (level.chapterId === 'seasonal-events') {
-        recordSeasonalEventCompletion(level.id, victory);
+        const evRes = recordSeasonalEventCompletion(level.id, victory);
+        if (evRes.chrononsAwarded > 0 || evRes.unlockedCosmeticIds.length > 0) {
+          summary = {
+            ...summary,
+            totalChrononsAwarded: summary.totalChrononsAwarded + evRes.chrononsAwarded,
+            newBalance: summary.newBalance + evRes.chrononsAwarded,
+            lineItems: [
+              ...summary.lineItems,
+              ...(evRes.chrononsAwarded > 0
+                ? [{
+                    label: 'EVENT MILESTONE',
+                    amount: evRes.chrononsAwarded,
+                    category: 'milestone' as const,
+                  }]
+                : []),
+            ],
+          };
+        }
       }
+      lastRewardSummary = summary;
     },
   }
 );
@@ -114,26 +175,7 @@ const otaManager = createAppOtaManager(
   () => engine.sim.screen,
   (status) => {
     if (screens) screens.syncOtaStatus(status);
-    if (
-      status.isNative &&
-      engine.sim.screen !== 'playing' &&
-      !otaPromptEl &&
-      (status.kind === 'update_available' || status.kind === 'incompatible')
-    ) {
-      const id = status.availableUpdate?.bundleId ?? status.kind;
-      if (id === otaDismissedBundleId || id === otaManager.getDismissedBundleId()) return;
-      otaPromptEl = renderOtaUpdateModal(root, status, {
-        onApproveDownload: () => {
-          otaPromptEl = null;
-          void otaManager.approveAndDownloadUpdate(status.availableUpdate ?? undefined);
-        },
-        onLater: () => {
-          otaPromptEl = null;
-          otaDismissedBundleId = id;
-          otaManager.dismissAvailableUpdate(id);
-        },
-      });
-    }
+    maybeShowOtaPrompt(status);
   }
 );
 
@@ -260,6 +302,7 @@ screens = createScreens({
   getSettings: () => engine.getSettings(),
   getOtaStatus: () => otaManager.getStatus(),
   onCheckOtaUpdate: () => {
+    otaDismissedBundleId = null;
     void otaManager.checkForUpdate({ manual: true });
   },
   onCustomizeControls: () => {
