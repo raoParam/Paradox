@@ -9,6 +9,7 @@ import type {
   HudSnapshot,
 } from '../game/types.ts';
 import { ABILITY_ICONS, ANOMALY_ICONS, UI_ICONS } from './icons.ts';
+import { renderGuideMarkup, renderGuideSection, type GuideTabId } from './guide.ts';
 
 export interface ScreensActions {
   onPlay: () => void;
@@ -293,36 +294,35 @@ export function createScreens(actions: ScreensActions): ScreensView {
     });
   };
 
+  let activeGuideTab: GuideTabId = 'basics';
+
   const renderHowTo = () => {
-    overlay.className = 'overlay modal-mode';
+    overlay.className = 'overlay modal-mode guide-mode';
     replayChipEl = null;
-    overlay.innerHTML = `
-      <div class="blade panel-enter">
-        <div class="blade-head">
-          <div>
-            <span class="blade-kicker">BRIEFING // 01</span>
-            <h2>HOW TO PLAY</h2>
-          </div>
-          <button class="icon-close" type="button" data-action="back" aria-label="Back">${UI_ICONS.back(18)}</button>
-        </div>
-        <ul class="brief-list">
-          <li><span class="brief-ico t-am">${UI_ICONS.shard(14)}</span><span>Collect <strong>3 amber shards</strong> before each 15s timeline ends. Chain pickups fast for combo bonuses.</span></li>
-          <li><span class="brief-ico t-cr">${UI_ICONS.echo(15)}</span><span>Every timeline spawns a distinct <strong>past echo</strong> replaying your exact movements, dashes, pulses, lasers, and bombs.</span></li>
-          <li><span class="brief-ico t-em">${UI_ICONS.bolt(15)}</span><span>Clear a timeline to draft <strong>1 of 3 abilities</strong>. Offensive abilities replay with original historical parameters.</span></li>
-          <li><span class="brief-ico t-sl">${UI_ICONS.warning(15)}</span><span>After Timeline 1, a random <strong>anomaly</strong> shifts the arena — Black Hole, Darkness, Shrinking Arena, Ice, Meteors, or Portals.</span></li>
-          <li><span class="brief-ico t-em">${UI_ICONS.shield(15)}</span><span>Brush past active echoes for <strong>Near-Miss bonuses</strong>. Survive all 6 timelines (90s) to sever the loop.</span></li>
-        </ul>
-        <div class="control-strip">
-          <span><kbd>WASD</kbd> Move</span>
-          <span><kbd>SPACE</kbd> Pulse</span>
-          <span><kbd>SHIFT</kbd> Dash</span>
-          <span><kbd>E</kbd> Ability</span>
-          <span><kbd>1-3</kbd> Card</span>
-          <span><kbd>ESC</kbd> Pause</span>
-        </div>
-        <button class="blade-cta" type="button" data-action="back">RETURN TO LOBBY</button>
-      </div>
-    `;
+    otaVersionEl = null;
+    otaStateEl = null;
+    otaCheckBtn = null;
+    overlay.innerHTML = renderGuideMarkup(activeGuideTab);
+
+    const scrollPanel = overlay.querySelector<HTMLElement>('[data-guide-scroll]');
+    const tabButtons = Array.from(overlay.querySelectorAll<HTMLButtonElement>('[data-guide-tab]'));
+    tabButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.dataset.guideTab as GuideTabId;
+        if (!nextTab || nextTab === activeGuideTab) return;
+        activeGuideTab = nextTab;
+        for (const t of tabButtons) {
+          const selected = t.dataset.guideTab === nextTab;
+          t.classList.toggle('active', selected);
+          t.setAttribute('aria-selected', selected ? 'true' : 'false');
+        }
+        if (scrollPanel) {
+          scrollPanel.innerHTML = renderGuideSection(nextTab);
+          scrollPanel.scrollTop = 0;
+        }
+      });
+    });
+
     overlay.querySelectorAll('[data-action="back"]').forEach((el) =>
       el.addEventListener('click', () => {
         currentModal = 'main';

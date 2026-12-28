@@ -93,11 +93,15 @@ export class ArenaRenderer {
     ctx.fillStyle = COLORS.bg;
     ctx.fillRect(0, 0, this.width, this.height);
 
-    // Optimized mobile-first arena framing (tight side/vertical gaps for maximum playable area)
+    // Responsive square arena framing: maximize playable area without overlapping opposite-side controls
     const isPortrait = this.height > this.width * 1.08;
-    const topReserve = state.isMenuBackdrop ? 12 : isPortrait ? 84 : 68;
-    const bottomReserve = state.isMenuBackdrop ? 12 : isPortrait ? 156 : 16;
-    const sideReserve = state.isMenuBackdrop ? 8 : isPortrait ? 6 : 14;
+    const topReserve = state.isMenuBackdrop ? 12 : isPortrait ? (this.height < 620 ? 74 : 84) : this.height < 480 ? 58 : 68;
+    const bottomReserve = state.isMenuBackdrop ? 12 : isPortrait ? (this.height < 620 ? 128 : 152) : this.height < 480 ? 10 : 16;
+    const sideReserve = state.isMenuBackdrop
+      ? 8
+      : isPortrait
+        ? 6
+        : Math.max(132, Math.min(220, this.width * 0.2));
 
     const availW = Math.max(180, this.width - sideReserve * 2);
     const availH = Math.max(180, this.height - topReserve - bottomReserve);

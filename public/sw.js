@@ -1,4 +1,4 @@
-const CACHE_NAME = 'paradox-v6';
+const CACHE_NAME = 'paradox-v7';
 const CORE_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {

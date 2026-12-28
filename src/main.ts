@@ -129,12 +129,36 @@ document.addEventListener('contextmenu', (e) => {
   if (engine.sim.screen === 'playing') e.preventDefault();
 });
 
+let lastIsLandscape = window.innerWidth >= window.innerHeight;
+let settleResizeTimer: number | null = null;
+
 const onResize = () => {
+  const nowLandscape = window.innerWidth >= window.innerHeight;
+  if (nowLandscape !== lastIsLandscape) {
+    lastIsLandscape = nowLandscape;
+    // Clear stale touch/keyboard pointers when orientation flips without touching HP, timer, or replay data
+    controls.resetPointers();
+  }
   engine.resize();
   lobbyDemo.syncSettings();
 };
+
+const onOrientationChange = () => {
+  controls.resetPointers();
+  onResize();
+  // Mobile browsers often report final viewport dimensions slightly after orientationchange fires
+  if (settleResizeTimer !== null) window.clearTimeout(settleResizeTimer);
+  settleResizeTimer = window.setTimeout(() => {
+    settleResizeTimer = null;
+    controls.resetPointers();
+    engine.resize();
+    lobbyDemo.syncSettings();
+  }, 160);
+};
+
 window.addEventListener('resize', onResize);
-window.addEventListener('orientationchange', onResize);
+window.addEventListener('orientationchange', onOrientationChange);
+window.screen?.orientation?.addEventListener?.('change', onOrientationChange);
 
 window.addEventListener(
   'pointermove',

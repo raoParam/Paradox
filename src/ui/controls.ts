@@ -6,6 +6,7 @@ export interface TouchControlsView {
   updateCooldowns: (snapshot: HudSnapshot) => void;
   setVisible: (visible: boolean) => void;
   setLeftHanded: (leftHanded: boolean) => void;
+  resetPointers: () => void;
   destroy: () => void;
 }
 
@@ -77,26 +78,32 @@ export function createTouchControls(
   actionPad.append(abilityCtrl.button, dashCtrl.button, attackCtrl.button);
   root.append(joyZone, actionPad);
 
-  const MAX_RADIUS = 42;
   let joyCenterX = 0;
   let joyCenterY = 0;
+  let joyMaxRadius = 36;
 
-  const updateJoystickCenter = () => {
+  const updateJoystickMetrics = () => {
     const rect = joyZone.getBoundingClientRect();
+    const knobRect = knob.getBoundingClientRect();
+    const zoneSize = Math.min(rect.width, rect.height);
+    const knobSize = Math.min(knobRect.width, knobRect.height);
     joyCenterX = rect.left + rect.width / 2;
     joyCenterY = rect.top + rect.height / 2;
+    // Derive travel radius from actual rendered circle minus knob half-width (small inner inset keeps knob inside rim)
+    joyMaxRadius = zoneSize > 0 ? Math.max(16, (zoneSize - knobSize) * 0.5) : 36;
   };
 
   const applyJoystickVector = (pointerId: number, clientX: number, clientY: number) => {
     const dx = clientX - joyCenterX;
     const dy = clientY - joyCenterY;
     const dist = Math.hypot(dx, dy);
-    const clamped = Math.min(MAX_RADIUS, dist);
+    const radius = joyMaxRadius > 0 ? joyMaxRadius : 36;
+    const clamped = Math.min(radius, dist);
     const angle = Math.atan2(dy, dx);
     const tx = dist > 0.5 ? Math.cos(angle) * clamped : 0;
     const ty = dist > 0.5 ? Math.sin(angle) * clamped : 0;
     knob.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px)`;
-    input.setJoystickPointer(pointerId, dx / MAX_RADIUS, dy / MAX_RADIUS);
+    input.setJoystickPointer(pointerId, dx / radius, dy / radius);
   };
 
   const resetJoystick = () => {
@@ -104,11 +111,19 @@ export function createTouchControls(
     input.setJoystickPointer(null, 0, 0);
   };
 
+  const resetAllPointers = () => {
+    resetJoystick();
+    attackCtrl.button.classList.remove('pressed');
+    dashCtrl.button.classList.remove('pressed');
+    abilityCtrl.button.classList.remove('pressed');
+    input.clearAll();
+  };
+
   const onJoyDown = (e: PointerEvent) => {
     e.preventDefault();
     onUnlockAudio();
     if (input.getJoystickPointerId() !== null) return;
-    updateJoystickCenter();
+    updateJoystickMetrics();
     try { joyZone.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     applyJoystickVector(e.pointerId, e.clientX, e.clientY);
   };
@@ -209,15 +224,15 @@ export function createTouchControls(
     setVisible(visible: boolean) {
       root.classList.toggle('hidden', !visible);
       if (!visible) {
-        resetJoystick();
-        attackCtrl.button.classList.remove('pressed');
-        dashCtrl.button.classList.remove('pressed');
-        abilityCtrl.button.classList.remove('pressed');
+        resetAllPointers();
+      } else {
+        updateJoystickMetrics();
       }
     },
     setLeftHanded(leftHanded: boolean) {
       root.classList.toggle('left-handed', leftHanded);
     },
+    resetPointers: resetAllPointers,
     destroy() {
       joyZone.removeEventListener('pointerdown', onJoyDown);
       joyZone.removeEventListener('pointermove', onJoyMove);
