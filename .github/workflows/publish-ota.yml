@@ -130,16 +130,50 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-      - name: Stage combined Vercel production output
+      - name: Stage combined Vercel prebuilt output
         if: inputs.dry_run != true
         run: |
-          rm -rf deploy-public
-          mkdir -p deploy-public/ota/bundles
-          cp -r dist/* deploy-public/
-          cp ota-out/ota/latest.json deploy-public/ota/latest.json
-          cp ota-out/ota/bundles/*.zip deploy-public/ota/bundles/
-          cp vercel.json deploy-public/vercel.json
-          ls -la deploy-public/ota deploy-public/ota/bundles
+          rm -rf .vercel/output
+          mkdir -p .vercel/output/static/ota/bundles
+          cp -r dist/* .vercel/output/static/
+          cp ota-out/ota/latest.json .vercel/output/static/ota/latest.json
+          cp ota-out/ota/bundles/*.zip .vercel/output/static/ota/bundles/
+          cat <<'EOF' > .vercel/output/config.json
+          {
+            "version": 3,
+            "routes": [
+              {
+                "src": "^/ota/latest\\.json$",
+                "headers": {
+                  "Cache-Control": "no-store, max-age=0",
+                  "Content-Type": "application/json; charset=utf-8",
+                  "X-Content-Type-Options": "nosniff",
+                  "Access-Control-Allow-Origin": "*"
+                },
+                "continue": true
+              },
+              {
+                "src": "^/ota/bundles/.*\\.zip$",
+                "headers": {
+                  "Cache-Control": "public, max-age=31536000, immutable",
+                  "Content-Type": "application/zip",
+                  "X-Content-Type-Options": "nosniff",
+                  "Access-Control-Allow-Origin": "*"
+                },
+                "continue": true
+              },
+              {
+                "src": "^/sw\\.js$",
+                "headers": {
+                  "Cache-Control": "no-cache",
+                  "X-Content-Type-Options": "nosniff"
+                },
+                "continue": true
+              }
+            ]
+          }
+          EOF
+          ls -la .vercel/output/static/ota .vercel/output/static/ota/bundles
 
       - name: Deploy verified web + signed OTA to Vercel Production
         if: inputs.dry_run != true
@@ -148,4 +182,4 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
-          npx --yes vercel@latest deploy deploy-public --prod --yes --token="$VERCEL_TOKEN"
+          npx --yes vercel@latest deploy --prebuilt --prod --yes --token="$VERCEL_TOKEN"
