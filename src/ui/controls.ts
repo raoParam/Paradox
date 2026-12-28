@@ -1,3 +1,11 @@
+import {
+  detectOrientation,
+  readSafeInsets,
+  resolveProfileRects,
+  type HudControlId,
+  type HudLayouts,
+  type ResolvedControlRect,
+} from '../game/hudLayout.ts';
 import type { InputController } from '../game/input.ts';
 import type { HudSnapshot } from '../game/types.ts';
 
@@ -6,6 +14,8 @@ export interface TouchControlsView {
   updateCooldowns: (snapshot: HudSnapshot) => void;
   setVisible: (visible: boolean) => void;
   setLeftHanded: (leftHanded: boolean) => void;
+  applyLayouts: (layouts: HudLayouts) => void;
+  refreshLayout: () => void;
   resetPointers: () => void;
   destroy: () => void;
 }
@@ -54,33 +64,43 @@ function setRingProgress(circle: SVGCircleElement, cooldownRatio: number): void 
   circle.style.strokeDashoffset = offset.toFixed(2);
 }
 
+function applyRectToElement(el: HTMLElement, rect: ResolvedControlRect, isButton: boolean): void {
+  const d = Math.round(rect.diameter);
+  el.style.left = `${rect.left.toFixed(1)}px`;
+  el.style.top = `${rect.top.toFixed(1)}px`;
+  el.style.width = `${d}px`;
+  el.style.height = `${d}px`;
+  el.style.opacity = rect.opacity.toFixed(2);
+  if (isButton) {
+    el.style.fontSize = `${Math.max(8, Math.round(d * 0.145))}px`;
+  }
+}
+
 export function createTouchControls(
   input: InputController,
-  onUnlockAudio: () => void
+  onUnlockAudio: () => void,
+  initialLayouts: HudLayouts
 ): TouchControlsView {
   const root = document.createElement('div');
   root.className = 'touch-controls hidden';
   root.setAttribute('aria-label', 'Touch Controls');
 
   const joyZone = document.createElement('div');
-  joyZone.className = 'joystick-zone';
+  joyZone.className = 'joystick-zone hud-abs';
   joyZone.innerHTML = `<div class="joystick-ring"></div><div class="joystick-knob"></div>`;
   const knob = joyZone.querySelector<HTMLElement>('.joystick-knob')!;
 
-  const actionPad = document.createElement('div');
-  actionPad.className = 'action-pad';
-
   // At most ONE additional active ability button alongside Dash & Pulse
-  const abilityCtrl = buildCircularButton('ability hidden', 'Active Ability', 'SKILL', 'E');
-  const dashCtrl = buildCircularButton('dash', 'Dash', 'DASH', 'SHIFT');
-  const attackCtrl = buildCircularButton('attack', 'Attack', 'PULSE', 'SPACE');
+  const abilityCtrl = buildCircularButton('ability hud-abs hidden', 'Active Ability', 'SKILL', 'E');
+  const dashCtrl = buildCircularButton('dash hud-abs', 'Dash', 'DASH', 'SHIFT');
+  const attackCtrl = buildCircularButton('attack hud-abs', 'Attack', 'PULSE', 'SPACE');
 
-  actionPad.append(abilityCtrl.button, dashCtrl.button, attackCtrl.button);
-  root.append(joyZone, actionPad);
+  root.append(joyZone, abilityCtrl.button, dashCtrl.button, attackCtrl.button);
 
+  let currentLayouts = initialLayouts;
   let joyCenterX = 0;
   let joyCenterY = 0;
-  let joyMaxRadius = 36;
+  let joyMaxRadius = 32;
 
   const updateJoystickMetrics = () => {
     const rect = joyZone.getBoundingClientRect();
@@ -89,15 +109,43 @@ export function createTouchControls(
     const knobSize = Math.min(knobRect.width, knobRect.height);
     joyCenterX = rect.left + rect.width / 2;
     joyCenterY = rect.top + rect.height / 2;
-    // Derive travel radius from actual rendered circle minus knob half-width (small inner inset keeps knob inside rim)
-    joyMaxRadius = zoneSize > 0 ? Math.max(16, (zoneSize - knobSize) * 0.5) : 36;
+    joyMaxRadius = zoneSize > 0 ? Math.max(14, (zoneSize - knobSize) * 0.5) : 32;
   };
+
+  const applyResolvedLayout = () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const orientation = detectOrientation(viewport.width, viewport.height);
+    const safe = readSafeInsets();
+    const profile = currentLayouts[orientation];
+    const rects: Record<HudControlId, ResolvedControlRect> = resolveProfileRects(
+      profile,
+      viewport,
+      safe,
+      orientation
+    );
+
+    applyRectToElement(joyZone, rects.joystick, false);
+    applyRectToElement(attackCtrl.button, rects.attack, true);
+    applyRectToElement(dashCtrl.button, rects.dash, true);
+    applyRectToElement(abilityCtrl.button, rects.ability, true);
+
+    const knobDiameter = Math.max(24, Math.round(rects.joystick.diameter * 0.42));
+    knob.style.width = `${knobDiameter}px`;
+    knob.style.height = `${knobDiameter}px`;
+
+    // Sync joystick center/radius directly from resolved pixel coordinates
+    joyCenterX = rects.joystick.cx;
+    joyCenterY = rects.joystick.cy;
+    joyMaxRadius = Math.max(14, (rects.joystick.diameter - knobDiameter) * 0.5);
+  };
+
+  applyResolvedLayout();
 
   const applyJoystickVector = (pointerId: number, clientX: number, clientY: number) => {
     const dx = clientX - joyCenterX;
     const dy = clientY - joyCenterY;
     const dist = Math.hypot(dx, dy);
-    const radius = joyMaxRadius > 0 ? joyMaxRadius : 36;
+    const radius = joyMaxRadius > 0 ? joyMaxRadius : 32;
     const clamped = Math.min(radius, dist);
     const angle = Math.atan2(dy, dx);
     const tx = dist > 0.5 ? Math.cos(angle) * clamped : 0;
@@ -226,12 +274,17 @@ export function createTouchControls(
       if (!visible) {
         resetAllPointers();
       } else {
-        updateJoystickMetrics();
+        applyResolvedLayout();
       }
     },
     setLeftHanded(leftHanded: boolean) {
       root.classList.toggle('left-handed', leftHanded);
     },
+    applyLayouts(layouts: HudLayouts) {
+      currentLayouts = layouts;
+      applyResolvedLayout();
+    },
+    refreshLayout: applyResolvedLayout,
     resetPointers: resetAllPointers,
     destroy() {
       joyZone.removeEventListener('pointerdown', onJoyDown);

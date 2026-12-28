@@ -247,11 +247,12 @@ function renderControlsSection(): string {
       </div>
 
       <div class="guide-block">
-        <h3>MOBILE MULTITOUCH</h3>
+        <h3>PORTRAIT &amp; LANDSCAPE SUPPORT</h3>
         <ul class="brief-list">
-          <li><span class="brief-ico t-em">${UI_ICONS.play(13)}</span><span><strong>Simultaneous Input:</strong> Move with the circular joystick while tapping <strong>PULSE</strong>, <strong>DASH</strong>, and your active <strong>ABILITY</strong> button independently with multiple fingers.</span></li>
-          <li><span class="brief-ico t-am">${UI_ICONS.bolt(13)}</span><span><strong>Cooldown Rings:</strong> Animated circular SVG arcs directly around each action button fill back up as cooldowns recover.</span></li>
-          <li><span class="brief-ico t-sl">${UI_ICONS.settings(13)}</span><span><strong>Landscape &amp; Left-Handed:</strong> In landscape, the square arena centers cleanly with joystick and action buttons flanking opposite sides. Enable <strong>Left-Handed</strong> in CONFIG to swap sides.</span></li>
+          <li><span class="brief-ico t-em">${UI_ICONS.rotatePhone(14)}</span><span><strong>Two Full Orientations:</strong> Play in <strong>Portrait</strong> (big arena above stacked 2-tier thumb controls) or rotate to <strong>Landscape</strong> (centered square arena with Joystick and action cluster on opposite sides).</span></li>
+          <li><span class="brief-ico t-am">${UI_ICONS.sliders(14)}</span><span><strong>Custom HUD Editor:</strong> Open <strong>CONFIG → Customize Controls</strong> to drag Joystick, Pulse, Dash, and Ability anywhere (over or outside the arena), tune size &amp; opacity, test multitouch live, and save separate <strong>Portrait</strong> and <strong>Landscape</strong> profiles.</span></li>
+          <li><span class="brief-ico t-em">${UI_ICONS.play(13)}</span><span><strong>Simultaneous Input &amp; Cooldown Rings:</strong> Move with the circular joystick while tapping <strong>PULSE</strong>, <strong>DASH</strong>, and your active <strong>ABILITY</strong> independently. Circular SVG arcs track cooldown recovery live.</span></li>
+          <li><span class="brief-ico t-sl">${UI_ICONS.settings(13)}</span><span><strong>Safe Areas &amp; Left-Handed:</strong> Layouts store normalized coordinates so they adapt across screen sizes, stay inside safe areas, warn on overlapping targets, and mirror cleanly with <strong>Left-Handed</strong> mode.</span></li>
           <li><span class="brief-ico t-em">${UI_ICONS.shield(13)}</span><span><strong>Orientation Safety:</strong> Rotating mid-run resizes the arena and clears stale touch pointers without restarting, losing HP, resetting timers, or corrupting replay data.</span></li>
         </ul>
       </div>

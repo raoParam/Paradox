@@ -2,7 +2,14 @@ import './styles.css';
 import { ParadoxEngine } from './game/engine.ts';
 import { LobbyDemoController } from './game/lobbyDemo.ts';
 import { createAppOtaManager } from './game/ota.ts';
+import {
+  loadHudLayouts,
+  mirrorProfileHorizontal,
+  saveHudLayouts,
+  type HudLayouts,
+} from './game/hudLayout.ts';
 import { createTouchControls } from './ui/controls.ts';
+import { createHudEditor } from './ui/hudEditor.ts';
 import { createScreens } from './ui/screens.ts';
 
 const app = document.getElementById('app');
@@ -21,6 +28,7 @@ app.appendChild(root);
 
 let controls: ReturnType<typeof createTouchControls>;
 let screens: ReturnType<typeof createScreens>;
+let hudEditor: ReturnType<typeof createHudEditor>;
 let lobbyDemo: LobbyDemoController;
 let launchTimer: number | null = null;
 
@@ -38,7 +46,7 @@ const engine = new ParadoxEngine(canvas, {
     screens.showScreen(screen, snap);
     controls.setVisible(screen === 'playing');
     if (screen === 'menu') {
-      if (!document.hidden) lobbyDemo.start();
+      if (!document.hidden && !hudEditor?.isOpen()) lobbyDemo.start();
     } else {
       lobbyDemo.stop();
     }
@@ -63,10 +71,33 @@ lobbyDemo = new LobbyDemoController(
 );
 
 const initialSettings = engine.getSettings();
+let lastLeftHanded = initialSettings.leftHandedControls;
+let hudLayouts: HudLayouts = loadHudLayouts(initialSettings.leftHandedControls);
 syncBodyEffectClasses(initialSettings.lowEffects, initialSettings.reducedMotion);
 
-controls = createTouchControls(engine.input, () => engine.audio.unlock());
+controls = createTouchControls(engine.input, () => engine.audio.unlock(), hudLayouts);
 controls.setLeftHanded(initialSettings.leftHandedControls);
+
+hudEditor = createHudEditor(engine.getRenderer(), {
+  getLayouts: () => hudLayouts,
+  getLeftHanded: () => engine.getSettings().leftHandedControls,
+  onSave: (next) => {
+    hudLayouts = next;
+    saveHudLayouts(hudLayouts);
+    controls.applyLayouts(hudLayouts);
+  },
+  onClose: () => {
+    screens.overlay.classList.remove('hidden');
+    if (engine.sim.screen === 'menu' && !document.hidden) {
+      lobbyDemo.start();
+    }
+  },
+  onHaptic: () => {
+    if (engine.getSettings().vibrationEnabled && navigator.vibrate) {
+      try { navigator.vibrate(12); } catch { /* ignore */ }
+    }
+  },
+});
 
 const launchWithTransition = () => {
   if (launchTimer !== null) return;
@@ -94,6 +125,13 @@ screens = createScreens({
   onCheckOtaUpdate: () => {
     void otaManager.checkAndStageUpdate({ manual: true });
   },
+  onCustomizeControls: () => {
+    engine.audio.unlock();
+    engine.audio.playUiClick();
+    lobbyDemo.stop();
+    screens.overlay.classList.add('hidden');
+    hudEditor.open();
+  },
   getLobbyDemoState: () => ({
     mode: lobbyDemo.sim.mode,
     hasSaved: lobbyDemo.sim.hasSavedRecording,
@@ -109,24 +147,34 @@ screens = createScreens({
   },
   onSettingsChange: (next) => {
     engine.updateSettings(next);
+    if (next.leftHandedControls !== lastLeftHanded) {
+      lastLeftHanded = next.leftHandedControls;
+      hudLayouts = {
+        version: 1,
+        portrait: mirrorProfileHorizontal(hudLayouts.portrait),
+        landscape: mirrorProfileHorizontal(hudLayouts.landscape),
+      };
+      saveHudLayouts(hudLayouts);
+      controls.applyLayouts(hudLayouts);
+    }
     controls.setLeftHanded(next.leftHandedControls);
     syncBodyEffectClasses(next.lowEffects, next.reducedMotion);
     lobbyDemo.syncSettings();
   },
 });
 
-root.append(screens.hud, controls.root, screens.overlay);
+root.append(screens.hud, controls.root, screens.overlay, hudEditor.root);
 
-// Prevent accidental scrolling, pull-to-refresh, or pinch-zoom during gameplay
+// Prevent accidental scrolling, pull-to-refresh, or pinch-zoom during gameplay or HUD editing
 const preventGesture = (e: Event) => {
-  if (engine.sim.screen === 'playing') {
+  if (engine.sim.screen === 'playing' || hudEditor.isOpen()) {
     e.preventDefault();
   }
 };
 document.addEventListener('touchmove', preventGesture, { passive: false });
 document.addEventListener('gesturestart', preventGesture, { passive: false });
 document.addEventListener('contextmenu', (e) => {
-  if (engine.sim.screen === 'playing') e.preventDefault();
+  if (engine.sim.screen === 'playing' || hudEditor.isOpen()) e.preventDefault();
 });
 
 let lastIsLandscape = window.innerWidth >= window.innerHeight;
@@ -140,6 +188,8 @@ const onResize = () => {
     controls.resetPointers();
   }
   engine.resize();
+  controls.refreshLayout();
+  hudEditor.handleResize();
   lobbyDemo.syncSettings();
 };
 
@@ -152,6 +202,8 @@ const onOrientationChange = () => {
     settleResizeTimer = null;
     controls.resetPointers();
     engine.resize();
+    controls.refreshLayout();
+    hudEditor.handleResize();
     lobbyDemo.syncSettings();
   }, 160);
 };

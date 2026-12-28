@@ -30,6 +30,10 @@ export const UI_ICONS = {
     svg('<polygon points="13,2 4,14 11,14 10,22 20,10 13,10"/>', size),
   warning: (size = 16) =>
     svg('<polygon points="12,3 22,20 2,20"/><line x1="12" y1="10" x2="12" y2="14"/><circle cx="12" cy="17" r="0.6" fill="currentColor"/>', size),
+  rotatePhone: (size = 15) =>
+    svg('<rect x="7" y="4" width="10" height="16" rx="1.5"/><line x1="11" y1="17" x2="13" y2="17"/>', size, 'rotate-phone-ico'),
+  sliders: (size = 15) =>
+    svg('<line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="6" r="2" fill="#05070a"/><circle cx="15" cy="12" r="2" fill="#05070a"/><circle cx="10" cy="18" r="2" fill="#05070a"/>', size),
 };
 
 export const ABILITY_ICONS: Record<AbilityId, (size?: number) => string> = {

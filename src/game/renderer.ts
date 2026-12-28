@@ -86,18 +86,11 @@ export class ArenaRenderer {
     this.canvas.style.height = `${cssH}px`;
   }
 
-  public render(state: RenderState): void {
-    const ctx = this.ctx;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-
-    ctx.fillStyle = COLORS.bg;
-    ctx.fillRect(0, 0, this.width, this.height);
-
-    // Responsive square arena framing: maximize playable area without overlapping opposite-side controls
+  public computeArenaFrame(isMenuBackdrop = false): { originX: number; originY: number; drawSize: number; scale: number } {
     const isPortrait = this.height > this.width * 1.08;
-    const topReserve = state.isMenuBackdrop ? 12 : isPortrait ? (this.height < 620 ? 74 : 84) : this.height < 480 ? 58 : 68;
-    const bottomReserve = state.isMenuBackdrop ? 12 : isPortrait ? (this.height < 620 ? 128 : 152) : this.height < 480 ? 10 : 16;
-    const sideReserve = state.isMenuBackdrop
+    const topReserve = isMenuBackdrop ? 12 : isPortrait ? (this.height < 620 ? 74 : 84) : this.height < 480 ? 58 : 68;
+    const bottomReserve = isMenuBackdrop ? 12 : isPortrait ? (this.height < 620 ? 128 : 152) : this.height < 480 ? 10 : 16;
+    const sideReserve = isMenuBackdrop
       ? 8
       : isPortrait
         ? 6
@@ -106,11 +99,21 @@ export class ArenaRenderer {
     const availW = Math.max(180, this.width - sideReserve * 2);
     const availH = Math.max(180, this.height - topReserve - bottomReserve);
     const scale = Math.min(availW / GAME_CONFIG.arenaWidth, availH / GAME_CONFIG.arenaHeight);
+    const drawSize = GAME_CONFIG.arenaWidth * scale;
+    const originX = (this.width - drawSize) / 2;
+    const originY = topReserve + (availH - drawSize) / 2;
+    return { originX, originY, drawSize, scale };
+  }
 
-    const drawW = GAME_CONFIG.arenaWidth * scale;
-    const drawH = GAME_CONFIG.arenaHeight * scale;
-    const originX = (this.width - drawW) / 2;
-    const originY = topReserve + (availH - drawH) / 2;
+  public render(state: RenderState): void {
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    ctx.fillStyle = COLORS.bg;
+    ctx.fillRect(0, 0, this.width, this.height);
+
+    // Responsive square arena framing: maximize playable area without overlapping opposite-side controls
+    const { originX, originY, scale } = this.computeArenaFrame(state.isMenuBackdrop);
 
     ctx.save();
     ctx.translate(

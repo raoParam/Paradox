@@ -1,4 +1,5 @@
 import { clearHighScores, loadHighScores, saveSettings } from '../game/state.ts';
+import { dismissRotationHint, isRotationHintDismissed } from '../game/hudLayout.ts';
 import type { OtaStatusSnapshot } from '../game/ota.ts';
 import type { LobbyDemoMode } from '../game/lobbyDemo.ts';
 import type {
@@ -19,6 +20,7 @@ export interface ScreensActions {
   onMenu: () => void;
   onChooseAbility: (abilityId: AbilityId) => void;
   onSettingsChange: (next: GameSettings) => void;
+  onCustomizeControls: () => void;
   getSettings: () => GameSettings;
   getOtaStatus: () => OtaStatusSnapshot;
   onCheckOtaUpdate: () => void;
@@ -268,12 +270,26 @@ export function createScreens(actions: ScreensActions): ScreensView {
         </div>
 
         <button class="replay-toggle hidden" type="button" data-action="toggle-demo" aria-label="Switch background replay"></button>
+        ${
+          !isRotationHintDismissed()
+            ? `<div class="rotation-hint" data-rotation-hint role="note">
+                 ${UI_ICONS.rotatePhone(14)}
+                 <span>TRY LANDSCAPE</span>
+                 <button class="rotation-hint-close" type="button" data-action="dismiss-rotate" aria-label="Dismiss rotation hint">&times;</button>
+               </div>`
+            : ''
+        }
       </div>
     `;
 
     replayChipEl = overlay.querySelector<HTMLButtonElement>('[data-action="toggle-demo"]');
     updateReplayChip(demoState.mode, demoState.hasSaved);
 
+    overlay.querySelector('[data-action="dismiss-rotate"]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismissRotationHint();
+      overlay.querySelector('[data-rotation-hint]')?.remove();
+    });
     overlay.querySelector('[data-action="play"]')?.addEventListener('click', actions.onPlay);
     overlay.querySelector('[data-action="howto"]')?.addEventListener('click', () => {
       currentModal = 'howto';
@@ -423,6 +439,12 @@ export function createScreens(actions: ScreensActions): ScreensView {
             <label for="opt-left">Left-Handed<small>Swap joystick &amp; buttons</small></label>
             <input id="opt-left" class="toggle" type="checkbox" ${s.leftHandedControls ? 'checked' : ''} />
           </div>
+          <div class="pref-row">
+            <label>Customize Controls<small>Drag, resize &amp; tune opacity per orientation</small></label>
+            <button class="pref-action-btn" type="button" data-action="customize-controls">
+              ${UI_ICONS.sliders(13)}<span>EDIT</span>
+            </button>
+          </div>
         </div>
         <div class="ota-strip" data-ota-strip>
           <div class="ota-meta">
@@ -434,6 +456,10 @@ export function createScreens(actions: ScreensActions): ScreensView {
         <button class="blade-cta primary" type="button" data-action="back">DONE</button>
       </div>
     `;
+
+    overlay.querySelector('[data-action="customize-controls"]')?.addEventListener('click', () => {
+      actions.onCustomizeControls();
+    });
 
     otaVersionEl = overlay.querySelector<HTMLElement>('[data-ota-version]');
     otaStateEl = overlay.querySelector<HTMLElement>('[data-ota-state]');
