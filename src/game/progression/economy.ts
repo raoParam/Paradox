@@ -475,6 +475,38 @@ export function applyRunCompletionAtomic(
       cur.progression.unlockedLevelIds = Array.from(unlocked);
       cur.progression.completedLevelIds = Array.from(completed);
       cur.progression.selectedLevelId = level.id;
+    } else if (level.chapterId === 'daily-challenge') {
+      const prev = cur.progression.dailyRecords[level.id] ?? createEmptyLevelRecord(nowIso);
+      isNewBestScore = stats.score > prev.bestScore && stats.score > 0;
+      cur.progression.dailyRecords[level.id] = {
+        attempts: prev.attempts + 1,
+        victories: prev.victories + (victory ? 1 : 0),
+        bestScore: Math.max(prev.bestScore, stats.score),
+        bestTimeSec:
+          victory && (prev.bestTimeSec === null || stats.totalTimeSec < prev.bestTimeSec)
+            ? Number(stats.totalTimeSec.toFixed(1))
+            : prev.bestTimeSec,
+        bestHp: victory ? Math.max(prev.bestHp, stats.hpRemaining) : prev.bestHp,
+        bestStars: 0,
+        completed: prev.completed || victory,
+        lastPlayedIso: nowIso,
+      };
+    } else if (level.chapterId === 'seasonal-events') {
+      const prev = cur.progression.eventRecords[level.id] ?? createEmptyLevelRecord(nowIso);
+      isNewBestScore = stats.score > prev.bestScore && stats.score > 0;
+      cur.progression.eventRecords[level.id] = {
+        attempts: prev.attempts + 1,
+        victories: prev.victories + (victory ? 1 : 0),
+        bestScore: Math.max(prev.bestScore, stats.score),
+        bestTimeSec:
+          victory && (prev.bestTimeSec === null || stats.totalTimeSec < prev.bestTimeSec)
+            ? Number(stats.totalTimeSec.toFixed(1))
+            : prev.bestTimeSec,
+        bestHp: victory ? Math.max(prev.bestHp, stats.hpRemaining) : prev.bestHp,
+        bestStars: 0,
+        completed: prev.completed || victory,
+        lastPlayedIso: nowIso,
+      };
     } else {
       const prev = cur.progression.classicRecord;
       isNewBestScore = stats.score > prev.bestScore && stats.score > 0;

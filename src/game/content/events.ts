@@ -179,6 +179,164 @@ export const seasonalEventRegistry = createRegistry<string, SeasonalEventDef>(
   SEASONAL_EVENTS
 );
 
+import { loadUnifiedSave, tryUpdateUnifiedSave } from '../persistence/schema.ts';
+
+interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export interface EventCompletionResult {
+  readonly eventId: string;
+  readonly runsCompleted: number;
+  readonly victories: number;
+  readonly newlyClaimedMilestoneIds: string[];
+  readonly chrononsAwarded: number;
+  readonly unlockedCosmeticIds: string[];
+  readonly persisted: boolean;
+}
+
+export function getSeasonalEventProgress(
+  eventId: string,
+  storage?: StorageLike | null
+): { runs: number; victories: number; claimedMilestones: string[] } {
+  const save = loadUnifiedSave(storage);
+  const rec = save.progression.eventRecords[eventId];
+  const ev = SEASONAL_EVENTS.find((e) => e.id === eventId);
+  const claimed = ev
+    ? ev.milestones
+        .map((m) => m.id)
+        .filter((id) => save.progression.economy.claimedRewardIds.includes(id))
+    : [];
+  return {
+    runs: rec?.attempts ?? 0,
+    victories: rec?.victories ?? 0,
+    claimedMilestones: claimed,
+  };
+}
+
+/**
+ * Records completion of a seasonal event level, granting milestone Chronons and unlocking
+ * exclusive cosmetics durably so earned rewards remain owned after the event expires.
+ */
+export function recordSeasonalEventCompletion(
+  eventOrLevelId: string,
+  victory: boolean,
+  storage?: StorageLike | null,
+  now: Date = new Date()
+): EventCompletionResult {
+  const ev = SEASONAL_EVENTS.find(
+    (e) => e.id === eventOrLevelId || e.levelConfig.id === eventOrLevelId
+  );
+  if (!ev) {
+    return {
+      eventId: eventOrLevelId,
+      runsCompleted: 0,
+      victories: 0,
+      newlyClaimedMilestoneIds: [],
+      chrononsAwarded: 0,
+      unlockedCosmeticIds: [],
+      persisted: false,
+    };
+  }
+
+  let runsCompleted = 0;
+  let victories = 0;
+  const newlyClaimedMilestoneIds: string[] = [];
+  const unlockedCosmeticIds: string[] = [];
+  let chrononsAwarded = 0;
+  const nowIso = now.toISOString();
+
+  const res = tryUpdateUnifiedSave((cur) => {
+    const key = ev.levelConfig.id;
+    const prev = cur.progression.eventRecords[key] ?? cur.progression.eventRecords[ev.id] ?? {
+      attempts: 0,
+      victories: 0,
+      bestScore: 0,
+      bestTimeSec: null,
+      bestHp: 0,
+      bestStars: 0,
+      completed: false,
+      lastPlayedIso: nowIso,
+    };
+    runsCompleted = prev.attempts;
+    victories = prev.victories;
+    if (runsCompleted === 0 && !victory) {
+      // Allow direct helper calls before applyRunCompletionAtomic has recorded an attempt
+      runsCompleted = 1;
+      cur.progression.eventRecords[key] = {
+        ...prev,
+        attempts: 1,
+        victories: 0,
+        completed: prev.completed,
+        lastPlayedIso: nowIso,
+      };
+    } else if (runsCompleted === 0 && victory) {
+      runsCompleted = 1;
+      victories = 1;
+      cur.progression.eventRecords[key] = {
+        ...prev,
+        attempts: 1,
+        victories: 1,
+        completed: true,
+        lastPlayedIso: nowIso,
+      };
+    }
+
+    const totalCompletedRuns = Math.max(
+      cur.progression.eventRecords[key]?.victories ?? 0,
+      cur.progression.eventRecords[key]?.attempts ?? 0
+    );
+
+    const ownedSet = new Set<string>(cur.progression.ownedCosmeticIds);
+    for (const ms of ev.milestones) {
+      if (cur.progression.economy.claimedRewardIds.includes(ms.id)) continue;
+      if (totalCompletedRuns >= ms.targetRuns) {
+        cur.progression.economy.claimedRewardIds.push(ms.id);
+        cur.progression.economy.processedTxIds.push(ms.id);
+        const nextBal = (cur.progression.wallet.chronons ?? 0) + ms.rewardChronons;
+        cur.progression.wallet.chronons = nextBal;
+        cur.progression.economy.transactions = [
+          {
+            id: ms.id,
+            amount: ms.rewardChronons,
+            balanceAfter: nextBal,
+            reason: `Event: ${ev.name} · ${ms.name}`,
+            category: 'milestone' as const,
+            createdAtIso: nowIso,
+          },
+          ...cur.progression.economy.transactions,
+        ].slice(0, 60);
+        newlyClaimedMilestoneIds.push(ms.id);
+        chrononsAwarded += ms.rewardChronons;
+
+        if (ms.cosmeticRewardId && !ownedSet.has(ms.cosmeticRewardId)) {
+          ownedSet.add(ms.cosmeticRewardId);
+          unlockedCosmeticIds.push(ms.cosmeticRewardId);
+        }
+      }
+    }
+
+    if (victory && ev.exclusiveCosmeticId && !ownedSet.has(ev.exclusiveCosmeticId)) {
+      ownedSet.add(ev.exclusiveCosmeticId);
+      unlockedCosmeticIds.push(ev.exclusiveCosmeticId);
+    }
+
+    cur.progression.ownedCosmeticIds = Array.from(ownedSet);
+    return cur;
+  }, storage);
+
+  return {
+    eventId: ev.id,
+    runsCompleted,
+    victories,
+    newlyClaimedMilestoneIds: res.ok ? newlyClaimedMilestoneIds : [],
+    chrononsAwarded: res.ok ? chrononsAwarded : 0,
+    unlockedCosmeticIds: res.ok ? unlockedCosmeticIds : [],
+    persisted: res.ok,
+  };
+}
+
 export function getActiveSeasonalEvents(now: Date = new Date()): SeasonalEventDef[] {
   const ts = now.getTime();
   return SEASONAL_EVENTS.filter((ev) => {

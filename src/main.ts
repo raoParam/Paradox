@@ -15,7 +15,10 @@ import {
 import {
   claimDailyChallengeReward,
   generateDailyChallenge,
+  type DailyChallengeDef,
 } from './game/content/dailyChallenge.ts';
+import { recordSeasonalEventCompletion } from './game/content/events.ts';
+import type { CursedAbilityId } from './game/content/fracture.ts';
 import { renderOtaUpdateModal } from './ui/otaModal.ts';
 import {
   loadHudLayouts,
@@ -56,6 +59,7 @@ let activeRunId = '';
 let lastRewardSummary: AtomicRunRewardSummary | null = null;
 let otaPromptEl: HTMLElement | null = null;
 let otaDismissedBundleId: string | null = null;
+let activeDailyChallenge: DailyChallengeDef | null = null;
 
 const syncBodyEffectClasses = (lowEffects: boolean, reducedMotion: boolean) => {
   root.classList.toggle('low-effects', lowEffects);
@@ -93,7 +97,14 @@ const engine = new ParadoxEngine(
       const runId = activeRunId || `${level.id}-${Date.now()}`;
       lastRewardSummary = applyRunCompletionAtomic(runId, level, stats, victory);
       if (victory && level.chapterId === 'daily-challenge') {
-        claimDailyChallengeReward(generateDailyChallenge());
+        // Bind reward strictly to the original challenge date captured at launch
+        const target = activeDailyChallenge && activeDailyChallenge.levelConfig.id === level.id
+          ? activeDailyChallenge
+          : generateDailyChallenge();
+        claimDailyChallengeReward(target);
+      }
+      if (level.chapterId === 'seasonal-events') {
+        recordSeasonalEventCompletion(level.id, victory);
       }
     },
   }
@@ -110,15 +121,16 @@ const otaManager = createAppOtaManager(
       (status.kind === 'update_available' || status.kind === 'incompatible')
     ) {
       const id = status.availableUpdate?.bundleId ?? status.kind;
-      if (id === otaDismissedBundleId) return;
+      if (id === otaDismissedBundleId || id === otaManager.getDismissedBundleId()) return;
       otaPromptEl = renderOtaUpdateModal(root, status, {
         onApproveDownload: () => {
           otaPromptEl = null;
-          void otaManager.checkAndStageUpdate({ manual: true });
+          void otaManager.approveAndDownloadUpdate(status.availableUpdate ?? undefined);
         },
         onLater: () => {
           otaPromptEl = null;
           otaDismissedBundleId = id;
+          otaManager.dismissAvailableUpdate(id);
         },
       });
     }
@@ -140,7 +152,15 @@ let lastLeftHanded = initialSettings.leftHandedControls;
 let hudLayouts: HudLayouts = loadHudLayouts(initialSettings.leftHandedControls);
 syncBodyEffectClasses(initialSettings.lowEffects, initialSettings.reducedMotion);
 
-controls = createTouchControls(engine.input, () => engine.audio.unlock(), hudLayouts);
+controls = createTouchControls(
+  engine.input,
+  () => engine.audio.unlock(),
+  hudLayouts,
+  {
+    onTimeDebt: () => engine.triggerTimeDebt(),
+    onCursedAbility: () => engine.triggerCursedAbility(),
+  }
+);
 controls.setLeftHanded(initialSettings.leftHandedControls);
 
 hudEditor = createHudEditor(engine.getRenderer(), {
@@ -166,7 +186,16 @@ hudEditor = createHudEditor(engine.getRenderer(), {
 
 const launchLevelWithTransition = (level?: LevelConfig) => {
   if (launchTimer !== null) return;
-  if (level) engine.setLevel(level);
+  let deterministicSeed: number | undefined;
+  if (level) {
+    engine.setLevel(level);
+    if (level.chapterId === 'daily-challenge') {
+      activeDailyChallenge = generateDailyChallenge();
+      deterministicSeed = activeDailyChallenge.seed;
+    } else {
+      activeDailyChallenge = null;
+    }
+  }
   engine.audio.unlock();
   engine.audio.playGameEnter();
   lobbyDemo.startLaunchZoom();
@@ -175,7 +204,7 @@ const launchLevelWithTransition = (level?: LevelConfig) => {
   launchTimer = window.setTimeout(() => {
     launchTimer = null;
     lobbyDemo.stop();
-    engine.startGame();
+    engine.startGame(deterministicSeed);
   }, delay);
 };
 
@@ -203,13 +232,19 @@ screens = createScreens({
   },
   onRestart: () => {
     controls.resetPointers();
-    engine.startGame();
+    const active = engine.getLevel();
+    const seed =
+      active.chapterId === 'daily-challenge' && activeDailyChallenge?.levelConfig.id === active.id
+        ? activeDailyChallenge.seed
+        : undefined;
+    engine.startGame(seed);
   },
   onMenu: () => {
     controls.resetPointers();
     engine.returnToMenu();
   },
   onChooseAbility: (abilityId) => engine.chooseAbility(abilityId),
+  onChooseCursedAbility: (cursedId) => engine.chooseCursedAbility(cursedId as CursedAbilityId),
   onOpenInGameSettings: () => {
     engine.audio.unlock();
     controls.resetPointers();
@@ -225,7 +260,7 @@ screens = createScreens({
   getSettings: () => engine.getSettings(),
   getOtaStatus: () => otaManager.getStatus(),
   onCheckOtaUpdate: () => {
-    void otaManager.checkAndStageUpdate({ manual: true });
+    void otaManager.checkForUpdate({ manual: true });
   },
   onCustomizeControls: () => {
     engine.audio.unlock();

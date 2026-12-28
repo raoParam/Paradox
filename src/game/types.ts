@@ -314,6 +314,28 @@ export interface HudSnapshot {
   reflectReady: boolean;
   activeAnomaly: AnomalyAnnouncement | null;
   abilityChoices: AbilityCardOption[];
+  cursedChoices?: Array<{
+    id: string;
+    name: string;
+    kind: 'active' | 'passive';
+    accent: string;
+    effectText: string;
+    drawbackText: string;
+  }>;
+  cursedAbilityId?: string | null;
+  cursedAbilityName?: string;
+  cursedAbilityAccent?: string;
+  cursedCooldownRatio?: number;
+  cursedVulnerable?: boolean;
+  timeDebtAvailable?: boolean;
+  timeDebtUsesLeft?: number;
+  timeDebtHpCost?: number;
+  timeDebtBonusSec?: number;
+  lastChanceSecRemaining?: number;
+  bossActive?: boolean;
+  bossHp?: number;
+  bossMaxHp?: number;
+  bossPhase?: number;
   combo: number;
   activeClones: number;
   disabledClones: number;

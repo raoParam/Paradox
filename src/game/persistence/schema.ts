@@ -91,6 +91,8 @@ export interface SaveProgressionV2 {
   unlockedLevelIds: string[];
   completedLevelIds: string[];
   levelRecords: Record<string, LevelRecordV2>;
+  dailyRecords: Record<string, LevelRecordV2>;
+  eventRecords: Record<string, LevelRecordV2>;
   classicRecord: LevelRecordV2;
   profile: PlayerProfileV3;
   dailyLogin: DailyLoginStateV3;
@@ -170,6 +172,8 @@ export function createDefaultSaveData(nowIso = new Date().toISOString()): SaveDa
       unlockedLevelIds: [],
       completedLevelIds: [],
       levelRecords: {},
+      dailyRecords: {},
+      eventRecords: {},
       classicRecord: createEmptyLevelRecord(),
       profile: createDefaultProfile(),
       dailyLogin: {
@@ -450,6 +454,8 @@ export function migrateSaveData(
             ? Array.from(new Set(prog.completedLevelIds.filter((id): id is string => typeof id === 'string')))
             : [],
           levelRecords: sanitizeLevelRecords(prog?.levelRecords),
+          dailyRecords: sanitizeLevelRecords(prog?.dailyRecords),
+          eventRecords: sanitizeLevelRecords(prog?.eventRecords),
           classicRecord: sanitizeLevelRecord(prog?.classicRecord),
           profile: sanitizeProfile(prog?.profile),
           dailyLogin: sanitizeDailyLogin(prog?.dailyLogin),

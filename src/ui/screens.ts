@@ -45,6 +45,7 @@ export interface ScreensActions {
   onRestart: () => void;
   onMenu: () => void;
   onChooseAbility: (abilityId: AbilityId) => void;
+  onChooseCursedAbility?: (cursedId: string) => void;
   onSettingsChange: (next: GameSettings) => void;
   onCustomizeControls: () => void;
   onOpenInGameSettings: () => void;
@@ -733,6 +734,27 @@ export function createScreens(actions: ScreensActions): ScreensView {
       )
       .join('');
 
+    const cursedHtml = (snap.cursedChoices ?? [])
+      .map(
+        (c, i) => `
+      <button
+        class="draft-card cursed-card"
+        type="button"
+        data-cursed="${escapeHtml(c.id)}"
+        style="--card-accent: ${escapeHtml(c.accent)}; --d:${snap.abilityChoices.length + i}"
+      >
+        <div class="draft-top">
+          <span class="draft-tag">CURSED · ${escapeHtml(c.kind.toUpperCase())}</span>
+        </div>
+        <div class="draft-name">${escapeHtml(c.name)}</div>
+        <p class="draft-desc">${escapeHtml(c.effectText)}</p>
+        <div class="draft-foot">
+          <span class="draft-tradeoff">${escapeHtml(c.drawbackText)}</span>
+        </div>
+      </button>`
+      )
+      .join('');
+
     const slotNote = snap.activeAbilityName
       ? `Active slot: <strong>${escapeHtml(snap.activeAbilityName)}</strong> · picking another ACTIVE replaces it`
       : `Select an upgrade before Timeline 0${snap.timeline + 1}`;
@@ -744,7 +766,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
           <h2>CHOOSE ABILITY</h2>
           <p class="blade-note">${slotNote}</p>
         </div>
-        <div class="draft-grid">${cardsHtml}</div>
+        <div class="draft-grid">${cardsHtml}${cursedHtml}</div>
       </div>
     `;
 
@@ -755,6 +777,15 @@ export function createScreens(actions: ScreensActions): ScreensView {
         btn.classList.add('selected');
         const delay = isMotionReduced() ? 20 : 170;
         window.setTimeout(() => actions.onChooseAbility(id), delay);
+      });
+    });
+    overlay.querySelectorAll<HTMLButtonElement>('[data-cursed]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.cursed;
+        if (!id) return;
+        btn.classList.add('selected');
+        const delay = isMotionReduced() ? 20 : 170;
+        window.setTimeout(() => actions.onChooseCursedAbility?.(id), delay);
       });
     });
   };
@@ -956,6 +987,13 @@ export function createScreens(actions: ScreensActions): ScreensView {
       if (hasRef) passiveTags.push(snap.reflectReady ? 'REF' : 'REF…');
       if (snap.timeFrozen) passiveTags.push('FROZEN');
       if (snap.ghostActive) passiveTags.push('GHOST');
+      if (snap.cursedVulnerable) passiveTags.push('VULN +50%');
+      if (snap.lastChanceSecRemaining && snap.lastChanceSecRemaining > 0) {
+        passiveTags.push(`LAST ${Math.ceil(snap.lastChanceSecRemaining)}S`);
+      }
+      if (snap.bossActive) {
+        passiveTags.push(`BOSS ${snap.bossHp}/${snap.bossMaxHp} P${snap.bossPhase}`);
+      }
       if (passiveTags.length > 0) {
         passivesEl.classList.remove('hidden');
         passivesEl.textContent = passiveTags.join(' · ');

@@ -241,6 +241,8 @@ export function validateLevelConfig(cfg: LevelConfig): LevelValidationResult {
       }
     }
     if (f.obstacles) {
+      const spawnX = cfg.arena.width / 2;
+      const spawnY = cfg.arena.height / 2;
       for (let i = 0; i < f.obstacles.length; i++) {
         const obs = f.obstacles[i];
         checkPos(`fracture.obstacles[${i}].radius`, obs.radius);
@@ -251,6 +253,17 @@ export function validateLevelConfig(cfg: LevelConfig): LevelValidationResult {
           obs.y + obs.radius > cfg.arena.height - cfg.arena.margin
         ) {
           errors.push(`fracture.obstacles[${i}] extends outside playable arena bounds`);
+        }
+        const spawnDist = Math.hypot(obs.x - spawnX, obs.y - spawnY);
+        if (spawnDist < obs.radius + cfg.player.radius + 16) {
+          errors.push(`fracture.obstacles[${i}] blocks player spawn point`);
+        }
+        for (let j = i + 1; j < f.obstacles.length; j++) {
+          const other = f.obstacles[j];
+          const pairDist = Math.hypot(obs.x - other.x, obs.y - other.y);
+          if (pairDist < obs.radius + other.radius) {
+            errors.push(`fracture.obstacles[${i}] overlaps fracture.obstacles[${j}]`);
+          }
         }
       }
     }

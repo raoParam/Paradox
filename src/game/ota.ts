@@ -493,15 +493,18 @@ export class OtaManager {
     }
   }
 
+  private pendingManifest: OtaManifest | null = null;
+  private dismissedBundleId: string | null = null;
+
   /**
-   * Non-blocking background check triggered shortly after app boot.
-   * Safe offline and never reloads or disrupts gameplay.
+   * Non-blocking background discovery triggered shortly after app boot.
+   * Emits `update_available` with manifest metadata and never downloads until approved.
    */
   public scheduleStartupCheck(delayMs = 1500): void {
     if (!this.isNative || !this.driver || this.startupTimer !== null) return;
     this.startupTimer = window.setTimeout(() => {
       this.startupTimer = null;
-      void this.checkAndStageUpdate({ manual: false });
+      void this.checkForUpdate({ manual: false });
     }, delayMs);
   }
 
@@ -512,21 +515,34 @@ export class OtaManager {
     }
   }
 
+  public dismissAvailableUpdate(bundleId?: string): void {
+    const id = bundleId ?? this.pendingManifest?.bundleId ?? null;
+    if (id) this.dismissedBundleId = id;
+    if (this.status.kind === 'update_available') {
+      this.emit({
+        kind: 'idle',
+        message: 'Update deferred — later',
+        availableUpdate: this.pendingManifest,
+      });
+    }
+  }
+
+  public getDismissedBundleId(): string | null {
+    return this.dismissedBundleId;
+  }
+
   /**
-   * Checks HTTPS manifest, validates schema/origin/version/signature metadata,
-   * downloads verified zip bundle in background, and stages it for NEXT restart.
-   * Never calls reload() during active gameplay (in fact stages safely for next launch).
+   * Discovery-only check: validates HTTPS manifest, compatibility, and block status,
+   * then emits `update_available` with full manifest metadata WITHOUT downloading.
    */
-  public async checkAndStageUpdate(options: { manual?: boolean } = {}): Promise<OtaStatusSnapshot> {
+  public async checkForUpdate(options: { manual?: boolean } = {}): Promise<OtaStatusSnapshot> {
     if (!this.isNative || !this.driver) return this.getStatus();
     if (this.checkInFlight) return this.getStatus();
 
-    // Ensure startup ready() ran before any bundle mutation (Capawesome requirement).
     if (!this.readyCalled) {
       await this.confirmAppReady();
     }
 
-    // Never hit the network mid-gameplay unless the user manually pressed Check in Settings.
     if (!options.manual && this.getCurrentScreen() === 'playing') {
       return this.getStatus();
     }
@@ -538,8 +554,6 @@ export class OtaManager {
     const timeoutId = controller
       ? globalThis.setTimeout(() => controller.abort(), OTA_MANIFEST_TIMEOUT_MS)
       : null;
-
-    let manifest: OtaManifest | undefined;
 
     try {
       const checkedAt = this.now().toISOString();
@@ -560,79 +574,135 @@ export class OtaManager {
       if (!validation.ok || !validation.manifest) {
         this.persisted.lastCheckedAt = checkedAt;
         saveOtaState(this.storage, this.persisted);
+        this.pendingManifest = null;
         this.emit({
           kind: 'invalid_manifest',
           message: `Update rejected: ${validation.reason ?? 'invalid metadata'}`,
           lastCheckedAt: checkedAt,
+          availableUpdate: null,
         });
         return this.getStatus();
       }
-      manifest = validation.manifest;
+      const manifest = validation.manifest;
 
-      const [versionCodeStr, currentBundleId, nextBundleId, nativeBlocked, downloadedBundles] =
+      const [versionCodeStr, currentBundleId, nextBundleId, nativeBlocked] =
         await Promise.all([
           this.driver.getVersionCode(),
           this.driver.getCurrentBundle(),
           this.driver.getNextBundle(),
           this.driver.getBlockedBundles().catch(() => [] as string[]),
-          this.driver.getDownloadedBundles().catch(() => [] as string[]),
         ]);
 
       const nativeVersionCode = Number.parseInt(versionCodeStr, 10);
       this.persisted.lastCheckedAt = checkedAt;
       saveOtaState(this.storage, this.persisted);
 
-      // Compatibility gate against installed native APK versionCode
       if (!isNativeVersionCompatible(manifest, nativeVersionCode)) {
+        this.pendingManifest = manifest;
         this.emit({
           nativeVersionCode: Number.isInteger(nativeVersionCode) ? nativeVersionCode : null,
           currentBundleId,
           kind: 'incompatible',
           message: 'Requires newer APK version',
           lastCheckedAt: checkedAt,
+          availableUpdate: manifest,
+          nativeUpdateUrl: VERIFIED_RELEASES_PREFIX,
         });
         return this.getStatus();
       }
 
-      // Already running or already staged
       if (manifest.bundleId === currentBundleId || manifest.bundleId === WEB_BUILD_ID) {
+        this.pendingManifest = null;
         this.emit({
           currentBundleId,
           pendingBundleId: nextBundleId && nextBundleId !== currentBundleId ? nextBundleId : null,
           kind: 'up_to_date',
           message: 'Up to date',
           lastCheckedAt: checkedAt,
+          availableUpdate: null,
         });
         return this.getStatus();
       }
 
       if (manifest.bundleId === nextBundleId) {
+        this.pendingManifest = null;
         this.emit({
           currentBundleId,
           pendingBundleId: nextBundleId,
           kind: 'ready_on_restart',
           message: 'Update ready on next restart',
           lastCheckedAt: checkedAt,
+          availableUpdate: null,
         });
         return this.getStatus();
       }
 
-      // Protection against repeatedly installing broken/rolled-back bundles
       const isBlocked =
         nativeBlocked.includes(manifest.bundleId) ||
         this.persisted.blockedBundleIds.includes(manifest.bundleId);
       if (isBlocked) {
+        this.pendingManifest = null;
         this.emit({
           currentBundleId,
           kind: 'blocked',
           message: `Skipped blocked update (${manifest.bundleId})`,
           lastCheckedAt: checkedAt,
+          availableUpdate: null,
         });
         return this.getStatus();
       }
 
-      // Download and verify RSA signature + SHA-256 checksum natively
-      this.emit({ kind: 'downloading', message: `Downloading ${manifest.version}…` });
+      this.pendingManifest = manifest;
+      this.emit({
+        currentBundleId,
+        kind: 'update_available',
+        message: `Update v${manifest.version} available`,
+        lastCheckedAt: checkedAt,
+        availableUpdate: manifest,
+        nativeUpdateUrl: null,
+      });
+      return this.getStatus();
+    } catch (err) {
+      const category = classifyError(err);
+      if (category === 'network') {
+        this.emit({
+          kind: 'offline',
+          message: this.status.currentBundleId ? 'Offline — using saved update' : 'Offline — using local build',
+        });
+      } else {
+        this.emit({
+          kind: 'error',
+          message: 'Update check failed — keeping current build',
+        });
+      }
+      return this.getStatus();
+    } finally {
+      if (timeoutId !== null) globalThis.clearTimeout(timeoutId);
+      this.checkInFlight = false;
+    }
+  }
+
+  /**
+   * Downloads and stages a previously discovered update strictly after explicit user approval.
+   * Never reloads mid-gameplay — stages cleanly for next restart.
+   */
+  public async approveAndDownloadUpdate(manifestOverride?: OtaManifest): Promise<OtaStatusSnapshot> {
+    const manifest = manifestOverride ?? this.pendingManifest;
+    if (!this.isNative || !this.driver || !manifest) return this.getStatus();
+    if (this.checkInFlight) return this.getStatus();
+
+    this.checkInFlight = true;
+    try {
+      const [currentBundleId, downloadedBundles] = await Promise.all([
+        this.driver.getCurrentBundle(),
+        this.driver.getDownloadedBundles().catch(() => [] as string[]),
+      ]);
+
+      this.emit({
+        kind: 'downloading',
+        message: `Downloading ${manifest.version}…`,
+        availableUpdate: manifest,
+      });
 
       if (!downloadedBundles.includes(manifest.bundleId)) {
         await this.driver.downloadBundle({
@@ -643,26 +713,25 @@ export class OtaManager {
         });
       }
 
-      // Stage for next cold launch — NEVER reload mid-gameplay!
       await this.driver.setNextBundle(manifest.bundleId);
 
-      // Clear prior transient failure count once staged cleanly
       if (this.persisted.failureCounts[manifest.bundleId]) {
         delete this.persisted.failureCounts[manifest.bundleId];
         saveOtaState(this.storage, this.persisted);
       }
 
+      this.pendingManifest = null;
       this.emit({
         currentBundleId,
         pendingBundleId: manifest.bundleId,
         kind: 'ready_on_restart',
         message: 'Update ready on next restart',
-        lastCheckedAt: checkedAt,
+        availableUpdate: null,
       });
       return this.getStatus();
     } catch (err) {
       const category = classifyError(err);
-      if (manifest?.bundleId && category !== 'network') {
+      if (manifest.bundleId && category !== 'network') {
         await this.cleanupPartialBundle(manifest.bundleId);
         this.recordFailureAttempt(manifest.bundleId, category === 'signature');
       }
@@ -671,6 +740,7 @@ export class OtaManager {
         this.emit({
           kind: 'signature_rejected',
           message: 'Update rejected (signature mismatch)',
+          availableUpdate: null,
         });
       } else if (category === 'network') {
         this.emit({
@@ -681,13 +751,24 @@ export class OtaManager {
         this.emit({
           kind: 'error',
           message: 'Update failed — keeping current build',
+          availableUpdate: null,
         });
       }
       return this.getStatus();
     } finally {
-      if (timeoutId !== null) globalThis.clearTimeout(timeoutId);
       this.checkInFlight = false;
     }
+  }
+
+  /**
+   * Combined check-and-stage helper retained for manual/test flows.
+   */
+  public async checkAndStageUpdate(options: { manual?: boolean } = {}): Promise<OtaStatusSnapshot> {
+    const discovered = await this.checkForUpdate(options);
+    if (discovered.kind === 'update_available' && discovered.availableUpdate) {
+      return this.approveAndDownloadUpdate(discovered.availableUpdate);
+    }
+    return discovered;
   }
 
   private async cleanupPartialBundle(bundleId: string): Promise<void> {
