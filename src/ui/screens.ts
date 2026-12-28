@@ -21,6 +21,10 @@ export interface ScreensActions {
   onChooseAbility: (abilityId: AbilityId) => void;
   onSettingsChange: (next: GameSettings) => void;
   onCustomizeControls: () => void;
+  onOpenInGameSettings: () => void;
+  isFullscreenSupported: boolean;
+  isFullscreenActive: () => boolean;
+  onToggleFullscreen: () => void;
   getSettings: () => GameSettings;
   getOtaStatus: () => OtaStatusSnapshot;
   onCheckOtaUpdate: () => void;
@@ -34,7 +38,9 @@ export interface ScreensView {
   overlay: HTMLElement;
   updateHud: (snapshot: HudSnapshot) => void;
   showScreen: (screen: GameScreen, snapshot: HudSnapshot) => void;
+  openInGameSettings: () => void;
   syncLobbyDemoChip: (mode: LobbyDemoMode, hasSaved: boolean) => void;
+  syncFullscreenState: (active: boolean) => void;
   syncOtaStatus: (status: OtaStatusSnapshot) => void;
   playLaunchExit: () => void;
 }
@@ -98,7 +104,15 @@ export function createScreens(actions: ScreensActions): ScreensView {
           <span class="shard-pip" data-pip="1"></span>
           <span class="shard-pip" data-pip="2"></span>
         </div>
-        <button class="hud-pause-btn" type="button" aria-label="Pause" data-pause>${UI_ICONS.pause(16)}</button>
+        <div class="hud-actions">
+          ${
+            actions.isFullscreenSupported
+              ? `<button class="hud-icon-btn" type="button" aria-label="Enter Fullscreen" data-hud-fullscreen>${UI_ICONS.fullscreenEnter(15)}</button>`
+              : ''
+          }
+          <button class="hud-icon-btn" type="button" aria-label="Settings" data-hud-settings>${UI_ICONS.settings(15)}</button>
+          <button class="hud-icon-btn hud-pause-btn" type="button" aria-label="Pause" data-pause>${UI_ICONS.pause(15)}</button>
+        </div>
       </div>
     </div>
     <div class="hud-row hud-subrow">
@@ -123,15 +137,20 @@ export function createScreens(actions: ScreensActions): ScreensView {
   const comboEl = hud.querySelector<HTMLElement>('[data-combo]')!;
   const passivesEl = hud.querySelector<HTMLElement>('[data-passives]')!;
   const pipEls = Array.from(hud.querySelectorAll<HTMLElement>('[data-pip]'));
+  const hudFullscreenBtn = hud.querySelector<HTMLButtonElement>('[data-hud-fullscreen]');
   hud.querySelector<HTMLButtonElement>('[data-pause]')!.addEventListener('click', actions.onPause);
+  hud.querySelector<HTMLButtonElement>('[data-hud-settings]')!.addEventListener('click', actions.onOpenInGameSettings);
+  hudFullscreenBtn?.addEventListener('click', actions.onToggleFullscreen);
 
   const overlay = document.createElement('div');
   overlay.className = 'overlay lobby-mode';
 
   let currentModal: 'main' | 'howto' | 'scores' | 'settings' = 'main';
+  let settingsOrigin: 'main' | 'paused' = 'main';
   let lastSnapshot: HudSnapshot | null = null;
   let lastAnomalyId = '';
   let replayChipEl: HTMLButtonElement | null = null;
+  let lobbyFullscreenBtn: HTMLButtonElement | null = null;
   let otaVersionEl: HTMLElement | null = null;
   let otaStateEl: HTMLElement | null = null;
   let otaCheckBtn: HTMLButtonElement | null = null;
@@ -164,6 +183,21 @@ export function createScreens(actions: ScreensActions): ScreensView {
       const busy = st.kind === 'checking' || st.kind === 'downloading';
       otaCheckBtn.disabled = busy;
       otaCheckBtn.textContent = busy ? '…' : 'CHECK';
+    }
+  };
+
+  const updateFullscreenButtons = (active: boolean) => {
+    const label = active ? 'Exit Fullscreen' : 'Enter Fullscreen';
+    const icon = active ? UI_ICONS.fullscreenExit(15) : UI_ICONS.fullscreenEnter(15);
+    if (hudFullscreenBtn) {
+      hudFullscreenBtn.setAttribute('aria-label', label);
+      hudFullscreenBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      hudFullscreenBtn.innerHTML = icon;
+    }
+    if (lobbyFullscreenBtn) {
+      lobbyFullscreenBtn.setAttribute('aria-label', label);
+      lobbyFullscreenBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      lobbyFullscreenBtn.innerHTML = icon;
     }
   };
 
@@ -269,7 +303,16 @@ export function createScreens(actions: ScreensActions): ScreensView {
           </div>
         </div>
 
-        <button class="replay-toggle hidden" type="button" data-action="toggle-demo" aria-label="Switch background replay"></button>
+        <div class="lobby-corner-actions">
+          <button class="replay-toggle hidden" type="button" data-action="toggle-demo" aria-label="Switch background replay"></button>
+          ${
+            actions.isFullscreenSupported
+              ? `<button class="fullscreen-btn" type="button" data-action="fullscreen" aria-label="Enter Fullscreen">${
+                  actions.isFullscreenActive() ? UI_ICONS.fullscreenExit(15) : UI_ICONS.fullscreenEnter(15)
+                }</button>`
+              : ''
+          }
+        </div>
         ${
           !isRotationHintDismissed()
             ? `<div class="rotation-hint" data-rotation-hint role="note">
@@ -283,8 +326,14 @@ export function createScreens(actions: ScreensActions): ScreensView {
     `;
 
     replayChipEl = overlay.querySelector<HTMLButtonElement>('[data-action="toggle-demo"]');
+    lobbyFullscreenBtn = overlay.querySelector<HTMLButtonElement>('[data-action="fullscreen"]');
     updateReplayChip(demoState.mode, demoState.hasSaved);
+    updateFullscreenButtons(actions.isFullscreenActive());
 
+    lobbyFullscreenBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      actions.onToggleFullscreen();
+    });
     overlay.querySelector('[data-action="dismiss-rotate"]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       dismissRotationHint();
@@ -300,6 +349,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
       swapView(renderHighScores);
     });
     overlay.querySelector('[data-action="settings"]')?.addEventListener('click', () => {
+      settingsOrigin = 'main';
       currentModal = 'settings';
       swapView(renderSettings);
     });
@@ -399,13 +449,15 @@ export function createScreens(actions: ScreensActions): ScreensView {
   const renderSettings = () => {
     overlay.className = 'overlay modal-mode';
     replayChipEl = null;
+    lobbyFullscreenBtn = null;
     const s = actions.getSettings();
     const otaStatus = actions.getOtaStatus();
+    const inGame = settingsOrigin === 'paused' && lastSnapshot !== null;
     overlay.innerHTML = `
       <div class="blade panel-enter">
         <div class="blade-head">
           <div>
-            <span class="blade-kicker">SYSTEM // PREFS</span>
+            <span class="blade-kicker">${inGame ? `PAUSED // T0${lastSnapshot!.timeline}` : 'SYSTEM // PREFS'}</span>
             <h2>CONFIG</h2>
           </div>
           <button class="icon-close" type="button" data-action="back" aria-label="Back">${UI_ICONS.back(18)}</button>
@@ -453,10 +505,14 @@ export function createScreens(actions: ScreensActions): ScreensView {
           </div>
           ${otaStatus.isNative ? `<button class="ota-check-btn" type="button" data-action="ota-check">CHECK</button>` : ''}
         </div>
-        <button class="blade-cta primary" type="button" data-action="back">DONE</button>
+        <button class="blade-cta primary" type="button" data-action="${inGame ? 'resume-from-settings' : 'back'}">${inGame ? 'RESUME' : 'DONE'}</button>
       </div>
     `;
 
+    overlay.querySelector('[data-action="resume-from-settings"]')?.addEventListener('click', () => {
+      settingsOrigin = 'main';
+      actions.onResume();
+    });
     overlay.querySelector('[data-action="customize-controls"]')?.addEventListener('click', () => {
       actions.onCustomizeControls();
     });
@@ -501,8 +557,13 @@ export function createScreens(actions: ScreensActions): ScreensView {
     });
     overlay.querySelectorAll('[data-action="back"]').forEach((el) =>
       el.addEventListener('click', () => {
-        currentModal = 'main';
-        swapView(renderMainMenu);
+        if (settingsOrigin === 'paused' && lastSnapshot) {
+          settingsOrigin = 'main';
+          swapView(() => renderPause(lastSnapshot!));
+        } else {
+          currentModal = 'main';
+          swapView(renderMainMenu);
+        }
       })
     );
   };
@@ -575,12 +636,17 @@ export function createScreens(actions: ScreensActions): ScreensView {
             <span class="arcade-play-glow" aria-hidden="true"></span>
             <span class="arcade-play-core">${UI_ICONS.play(14)}<span>RESUME</span></span>
           </button>
+          <button class="blade-cta" type="button" data-action="settings">${UI_ICONS.settings(15)}<span>SETTINGS</span></button>
           <button class="blade-cta" type="button" data-action="restart">${UI_ICONS.restart(15)}<span>RESTART</span></button>
           <button class="blade-cta subtle" type="button" data-action="menu">MAIN MENU</button>
         </div>
       </div>
     `;
     overlay.querySelector('[data-action="resume"]')?.addEventListener('click', actions.onResume);
+    overlay.querySelector('[data-action="settings"]')?.addEventListener('click', () => {
+      settingsOrigin = 'paused';
+      swapView(renderSettings);
+    });
     overlay.querySelector('[data-action="restart"]')?.addEventListener('click', actions.onRestart);
     overlay.querySelector('[data-action="menu"]')?.addEventListener('click', actions.onMenu);
   };
@@ -636,7 +702,19 @@ export function createScreens(actions: ScreensActions): ScreensView {
     hud,
     overlay,
     syncLobbyDemoChip: updateReplayChip,
+    syncFullscreenState: updateFullscreenButtons,
     syncOtaStatus: updateOtaStrip,
+    openInGameSettings() {
+      settingsOrigin = 'paused';
+      if (transitionTimer !== null) {
+        window.clearTimeout(transitionTimer);
+        transitionTimer = null;
+        overlay.classList.remove('view-exiting');
+      }
+      hud.classList.remove('hidden');
+      overlay.classList.remove('hidden', 'launching');
+      renderSettings();
+    },
     playLaunchExit() {
       overlay.classList.add('launching');
     },
@@ -712,7 +790,11 @@ export function createScreens(actions: ScreensActions): ScreensView {
       hud.classList.toggle('hidden', !isHudVisible);
       overlay.classList.toggle('hidden', screen === 'playing');
 
+      if (screen === 'playing') {
+        settingsOrigin = 'main';
+      }
       if (screen === 'menu') {
+        settingsOrigin = 'main';
         swapView(() => {
           if (currentModal === 'howto') renderHowTo();
           else if (currentModal === 'scores') renderHighScores();
@@ -720,14 +802,20 @@ export function createScreens(actions: ScreensActions): ScreensView {
           else renderMainMenu();
         });
       } else if (screen === 'paused') {
+        if (settingsOrigin === 'paused' && overlay.querySelector('#opt-sound')) {
+          return;
+        }
         swapView(() => renderPause(lastSnapshot!));
       } else if (screen === 'ability_choice') {
+        settingsOrigin = 'main';
         swapView(() => renderAbilityChoice(lastSnapshot!));
       } else if (screen === 'victory') {
         currentModal = 'main';
+        settingsOrigin = 'main';
         swapView(() => renderEndScreen(true, lastSnapshot!));
       } else if (screen === 'gameover') {
         currentModal = 'main';
+        settingsOrigin = 'main';
         swapView(() => renderEndScreen(false, lastSnapshot!));
       }
     },

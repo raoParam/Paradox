@@ -9,6 +9,12 @@ import {
   type HudLayouts,
 } from './game/hudLayout.ts';
 import { createTouchControls } from './ui/controls.ts';
+import {
+  isFullscreenActive,
+  isFullscreenSupported,
+  subscribeFullscreenChange,
+  toggleFullscreen,
+} from './ui/fullscreen.ts';
 import { createHudEditor } from './ui/hudEditor.ts';
 import { createScreens } from './ui/screens.ts';
 
@@ -113,13 +119,37 @@ const launchWithTransition = () => {
   }, delay);
 };
 
+const isNativeCapacitor = otaManager.getStatus().isNative;
+const fullscreenSupported = isFullscreenSupported(isNativeCapacitor);
+
 screens = createScreens({
   onPlay: launchWithTransition,
   onPause: () => engine.pause(),
-  onResume: () => engine.resume(),
-  onRestart: () => engine.startGame(),
-  onMenu: () => engine.returnToMenu(),
+  onResume: () => {
+    controls.resetPointers();
+    engine.resume();
+  },
+  onRestart: () => {
+    controls.resetPointers();
+    engine.startGame();
+  },
+  onMenu: () => {
+    controls.resetPointers();
+    engine.returnToMenu();
+  },
   onChooseAbility: (abilityId) => engine.chooseAbility(abilityId),
+  onOpenInGameSettings: () => {
+    engine.audio.unlock();
+    controls.resetPointers();
+    engine.pause();
+    screens.openInGameSettings();
+  },
+  isFullscreenSupported: fullscreenSupported,
+  isFullscreenActive,
+  onToggleFullscreen: () => {
+    engine.audio.unlock();
+    void toggleFullscreen(root);
+  },
   getSettings: () => engine.getSettings(),
   getOtaStatus: () => otaManager.getStatus(),
   onCheckOtaUpdate: () => {
@@ -232,8 +262,27 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+if (fullscreenSupported) {
+  subscribeFullscreenChange((active) => {
+    screens.syncFullscreenState(active);
+    controls.resetPointers();
+    engine.resize();
+    controls.refreshLayout();
+    hudEditor.handleResize();
+    lobbyDemo.syncSettings();
+    if (settleResizeTimer !== null) window.clearTimeout(settleResizeTimer);
+    settleResizeTimer = window.setTimeout(() => {
+      settleResizeTimer = null;
+      controls.resetPointers();
+      engine.resize();
+      controls.refreshLayout();
+      hudEditor.handleResize();
+      lobbyDemo.syncSettings();
+    }, 140);
+  });
+}
+
 // Keep PWA service worker and native Capacitor OTA strictly separate.
-const isNativeCapacitor = otaManager.getStatus().isNative;
 if ('serviceWorker' in navigator && import.meta.env.PROD && !isNativeCapacitor) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
