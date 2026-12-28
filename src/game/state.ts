@@ -60,7 +60,10 @@ export function recordHighScore(
   isNewBest: boolean;
 } {
   const existing = loadHighScores();
-  const prevBest = existing.length > 0 ? existing[0].score : 0;
+  const scoped = levelMeta?.levelId
+    ? existing.filter((e) => e.levelId === levelMeta.levelId)
+    : existing;
+  const prevBest = scoped.length > 0 ? Math.max(...scoped.map((e) => e.score)) : 0;
   const entry: HighScoreEntry = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     score: stats.score,

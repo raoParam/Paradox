@@ -138,6 +138,7 @@ export interface RenderState {
   flashColor: string;
   isMenuBackdrop: boolean;
   level?: LevelConfig;
+  secondaryAnomaly?: AnomalyDefinition | null;
   fusionTelegraph?: EchoFusionTelegraph | null;
   boss?: ParadoxBossEntity | null;
   settings: GameSettings;
@@ -287,8 +288,11 @@ export class ArenaRenderer {
     }
     this.drawParticles(ctx, state.particles);
 
-    // Darkness spotlight mask (keeps faint amber shard & close clone beacons readable)
-    if (state.activeAnomaly?.id === 'darkness' && !state.isMenuBackdrop) {
+    // Darkness spotlight mask (primary or secondary under Anomaly Collision)
+    if (
+      (state.activeAnomaly?.id === 'darkness' || state.secondaryAnomaly?.id === 'darkness') &&
+      !state.isMenuBackdrop
+    ) {
       this.drawDarknessMask(ctx, state);
     }
 

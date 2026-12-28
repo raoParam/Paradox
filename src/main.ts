@@ -13,6 +13,11 @@ import {
   type AtomicRunRewardSummary,
 } from './game/progression/economy.ts';
 import {
+  claimDailyChallengeReward,
+  generateDailyChallenge,
+} from './game/content/dailyChallenge.ts';
+import { renderOtaUpdateModal } from './ui/otaModal.ts';
+import {
   loadHudLayouts,
   mirrorProfileHorizontal,
   saveHudLayouts,
@@ -49,6 +54,8 @@ let lobbyDemo: LobbyDemoController;
 let launchTimer: number | null = null;
 let activeRunId = '';
 let lastRewardSummary: AtomicRunRewardSummary | null = null;
+let otaPromptEl: HTMLElement | null = null;
+let otaDismissedBundleId: string | null = null;
 
 const syncBodyEffectClasses = (lowEffects: boolean, reducedMotion: boolean) => {
   root.classList.toggle('low-effects', lowEffects);
@@ -82,8 +89,12 @@ const engine = new ParadoxEngine(
       recordCampaignAttempt(levelId);
     },
     onRunEnded: ({ victory, stats }) => {
-      const runId = activeRunId || `${engine.getLevel().id}-${Date.now()}`;
-      lastRewardSummary = applyRunCompletionAtomic(runId, engine.getLevel(), stats, victory);
+      const level = engine.getLevel();
+      const runId = activeRunId || `${level.id}-${Date.now()}`;
+      lastRewardSummary = applyRunCompletionAtomic(runId, level, stats, victory);
+      if (victory && level.chapterId === 'daily-challenge') {
+        claimDailyChallengeReward(generateDailyChallenge());
+      }
     },
   }
 );
@@ -92,6 +103,25 @@ const otaManager = createAppOtaManager(
   () => engine.sim.screen,
   (status) => {
     if (screens) screens.syncOtaStatus(status);
+    if (
+      status.isNative &&
+      engine.sim.screen !== 'playing' &&
+      !otaPromptEl &&
+      (status.kind === 'update_available' || status.kind === 'incompatible')
+    ) {
+      const id = status.availableUpdate?.bundleId ?? status.kind;
+      if (id === otaDismissedBundleId) return;
+      otaPromptEl = renderOtaUpdateModal(root, status, {
+        onApproveDownload: () => {
+          otaPromptEl = null;
+          void otaManager.checkAndStageUpdate({ manual: true });
+        },
+        onLater: () => {
+          otaPromptEl = null;
+          otaDismissedBundleId = id;
+        },
+      });
+    }
   }
 );
 
@@ -283,6 +313,16 @@ const onOrientationChange = () => {
 window.addEventListener('resize', onResize);
 window.addEventListener('orientationchange', onOrientationChange);
 window.screen?.orientation?.addEventListener?.('change', onOrientationChange);
+
+window.addEventListener('keydown', (e) => {
+  if (engine.sim.screen !== 'playing' || e.repeat) return;
+  const k = e.key.toLowerCase();
+  if (k === 't') {
+    engine.triggerTimeDebt();
+  } else if (k === 'c') {
+    engine.triggerCursedAbility();
+  }
+});
 
 window.addEventListener(
   'pointermove',

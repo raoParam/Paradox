@@ -1206,11 +1206,17 @@ export class ParadoxSimulation {
   }
 
   private updateMeteors(): void {
-    if (this.activeAnomaly?.id !== 'meteor_shower') return;
-    const interval = this.activeAnomaly.meteorIntervalTicks ?? 82;
-    const warnTicks = this.activeAnomaly.meteorWarnTicks ?? 68;
-    const radius = this.activeAnomaly.meteorRadius ?? 56;
-    const damage = this.activeAnomaly.meteorDamage ?? 18;
+    const meteorDef =
+      this.activeAnomaly?.id === 'meteor_shower'
+        ? this.activeAnomaly
+        : this.secondaryAnomaly?.id === 'meteor_shower'
+          ? this.secondaryAnomaly
+          : null;
+    if (!meteorDef) return;
+    const interval = meteorDef.meteorIntervalTicks ?? 82;
+    const warnTicks = meteorDef.meteorWarnTicks ?? 68;
+    const radius = meteorDef.meteorRadius ?? 56;
+    const damage = meteorDef.meteorDamage ?? 18;
 
     this.meteorSpawnTimer--;
     if (this.meteorSpawnTimer <= 0) {
@@ -1457,7 +1463,8 @@ export class ParadoxSimulation {
         });
 
         const comboBonus = (this.combo - 1) * this.level.scoring.perComboBonus;
-        const gain = this.level.scoring.perShard + comboBonus;
+        const scoreMult = this.fracture.equippedCursed === 'glass_mirror' ? 1.25 : 1;
+        const gain = Math.round((this.level.scoring.perShard + comboBonus) * scoreMult);
         this.score += gain;
 
         const locked = this.shardsCollectedInTimeline >= this.level.timeline.shardsPerTimeline;
@@ -1966,6 +1973,12 @@ export class ParadoxEngine {
     return ok;
   }
 
+  public triggerCursedAbility(): boolean {
+    const ok = this.sim.triggerCursedAbility();
+    if (ok) this.syncScreenAndHud(true);
+    return ok;
+  }
+
   public chooseAbility(abilityId: AbilityId): void {
     this.audio.unlock();
     this.input.clearAll();
@@ -2051,6 +2064,7 @@ export class ParadoxEngine {
         flashColor: this.sim.flashColor,
         isMenuBackdrop: false,
         level: this.sim.level,
+        secondaryAnomaly: this.sim.secondaryAnomaly,
         fusionTelegraph: this.sim.fracture.fusionTelegraph,
         boss: this.sim.fracture.boss,
         settings: this.settings,
