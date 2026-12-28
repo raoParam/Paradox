@@ -157,6 +157,36 @@ describe('Release Candidate Regression Tests', () => {
     expect(sym.progression.ownedCosmeticIds).toContain('theme-winter');
   });
 
+  it('Rollback wallet reconciliation never restores spent Chronons from a stale pre-purchase mirror', () => {
+    const storage = createMemoryStorage();
+    const stalePrePurchaseV3 = createDefaultSaveData('2026-12-28T09:00:00Z');
+    stalePrePurchaseV3.progression.wallet.chronons = 1000;
+    stalePrePurchaseV3.progression.ownedCosmeticIds = ['ship-paper-plane'];
+
+    const newerPostPurchaseV4 = createDefaultSaveData('2026-12-28T11:00:00Z');
+    newerPostPurchaseV4.progression.wallet.chronons = 600; // spent 400 CR
+    newerPostPurchaseV4.progression.ownedCosmeticIds = ['ship-paper-plane', 'theme-cyberpunk'];
+    newerPostPurchaseV4.progression.economy.processedTxIds = ['purchase-theme-cyberpunk'];
+
+    storage.setItem(UNIFIED_SAVE_KEY, JSON.stringify(newerPostPurchaseV4));
+    storage.setItem(V3_SAVE_KEY, JSON.stringify({ ...stalePrePurchaseV3, schemaVersion: 3 }));
+
+    const loaded = loadUnifiedSave(storage);
+    expect(loaded.progression.wallet.chronons).toBe(600);
+    expect(loaded.progression.ownedCosmeticIds).toContain('theme-cyberpunk');
+    expect(loaded.progression.economy.processedTxIds).toContain('purchase-theme-cyberpunk');
+
+    // Also verify the reverse case: rollback mirror has a NEWER legitimate spend
+    const newerPostSpendV3 = createDefaultSaveData('2026-12-28T13:00:00Z');
+    newerPostSpendV3.progression.wallet.chronons = 450; // spent 150 more during rollback
+    newerPostSpendV3.progression.ownedCosmeticIds = ['ship-paper-plane', 'theme-cyberpunk', 'trail-ember'];
+    storage.setItem(V3_SAVE_KEY, JSON.stringify({ ...newerPostSpendV3, schemaVersion: 3 }));
+
+    const reUpgraded = loadUnifiedSave(storage);
+    expect(reUpgraded.progression.wallet.chronons).toBe(450);
+    expect(reUpgraded.progression.ownedCosmeticIds).toContain('trail-ember');
+  });
+
   it('Cursed lifecycle: Blood Surge costs HP only on cast, Glass Mirror restores maxHp on expiration', () => {
     const lvl: LevelConfig = {
       ...BASELINE_LEVEL_CONFIG,

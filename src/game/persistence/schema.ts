@@ -578,10 +578,8 @@ export function reconcileRollbackSaves(base: SaveDataV4, mirror: SaveDataV4): Sa
       wallet: {
         ...older.progression.wallet,
         ...newer.progression.wallet,
-        chronons: Math.max(
-          newer.progression.wallet.chronons ?? 0,
-          older.progression.wallet.chronons ?? 0
-        ),
+        // Never use Math.max here: a stale mirror with a pre-purchase balance must not restore spent Chronons.
+        chronons: newer.progression.wallet.chronons ?? 0,
       },
       unlockedLevelIds: unionStr(
         newer.progression.unlockedLevelIds,
