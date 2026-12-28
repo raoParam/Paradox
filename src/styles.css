@@ -308,58 +308,68 @@ body,
 
 .play-cta {
   position: relative;
+  display: block;
   width: 100%;
   padding: 2px;
   border: none;
   background: transparent;
   cursor: pointer;
   overflow: hidden;
-  transition: transform 100ms ease;
+  transition: transform 100ms ease, box-shadow 180ms ease;
+  box-shadow: 0 0 22px rgba(0, 245, 160, 0.16);
 }
 
 .play-cta:active {
   transform: scale(0.98);
 }
 
-.play-cta-border {
-  position: absolute;
-  inset: -120%;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0deg,
-    var(--emerald) 70deg,
-    #e6fff5 90deg,
-    transparent 130deg,
-    transparent 240deg,
-    rgba(251, 191, 36, 0.7) 300deg,
-    transparent 360deg
-  );
-  animation: energySpin 3.4s linear infinite;
+.play-cta:hover,
+.play-cta:focus-visible {
+  box-shadow: 0 0 28px rgba(0, 245, 160, 0.34);
 }
 
-@keyframes energySpin {
-  to { transform: rotate(360deg); }
+.play-cta-border {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    var(--emerald) 0%,
+    #e6fff5 28%,
+    var(--amber) 50%,
+    var(--emerald) 78%,
+    #e6fff5 100%
+  );
+  background-size: 260% 100%;
+  animation: energySweep 3.2s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes energySweep {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 260% 50%; }
 }
 
 .play-cta-inner {
   position: relative;
   z-index: 1;
   display: flex;
+  width: 100%;
   align-items: center;
   justify-content: space-between;
   padding: 14px 20px;
-  background: var(--emerald);
-  color: #03130d;
+  background: #062117;
+  color: var(--emerald);
   font-family: var(--font-mono);
   font-size: 15px;
   font-weight: 900;
   letter-spacing: 0.2em;
-  transition: background-color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .play-cta:hover .play-cta-inner,
 .play-cta:focus-visible .play-cta-inner {
-  background: #33ffb8;
+  background: var(--emerald);
+  color: #03130d;
 }
 
 .play-cta:focus-visible {
