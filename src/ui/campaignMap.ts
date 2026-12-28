@@ -42,6 +42,22 @@ function isChapterUnlocked(chapterIndex: number, snap: CampaignSnapshot): boolea
   return prevLevels.length > 0 && prevLevels.every((l) => snap.completedLevelIds.includes(l.id));
 }
 
+/** Coordinates in normalized 0..1000 x 0..320 SVG space for a connected 10-node ascending staircase path. */
+function getStaircaseCoord(idx: number, total: number): { x: number; y: number } {
+  const count = Math.max(1, total);
+  const cols = Math.min(5, count);
+  const row = Math.floor(idx / cols);
+  const colRaw = idx % cols;
+  // Serpentine second row so stage 05 connects directly down to 06 -> 07 -> 08 -> 09 -> 10
+  const col = row % 2 === 1 ? cols - 1 - colRaw : colRaw;
+  const xStep = cols > 1 ? 820 / (cols - 1) : 0;
+  const x = cols > 1 ? 90 + col * xStep : 500;
+  // Gentle staircase rise across each row
+  const yBase = row === 0 ? 112 : 236;
+  const yWave = row === 0 ? (colRaw % 2 === 0 ? -18 : 16) : (colRaw % 2 === 0 ? -14 : 18);
+  return { x, y: yBase + yWave };
+}
+
 function renderLevelPreview(level: LevelConfig, snap: CampaignSnapshot): string {
   const unlocked = snap.unlockedLevelIds.includes(level.id);
   const completed = snap.completedLevelIds.includes(level.id);
@@ -77,7 +93,7 @@ function renderLevelPreview(level: LevelConfig, snap: CampaignSnapshot): string 
 
       <div class="cmp-stats-grid">
         <div><span>TIMELINES</span><strong>${level.timeline.totalTimelines} × ${level.timeline.durationSec}s</strong></div>
-        <div><span>SHARDS</span><strong>${level.timeline.shardsPerTimeline} EACH</strong></div>
+        <div><span>OBJECTIVE</span><strong>${level.timeline.shardsPerTimeline} SHARDS</strong></div>
         <div><span>HP</span><strong>${level.player.maxHp}</strong></div>
         <div><span>HAZARD</span><strong>${escapeHtml(hazardLabel.split(' · ')[0])}</strong></div>
       </div>
@@ -159,12 +175,26 @@ export function renderCampaignMapInto(
     const maxChapterStars = levels.length * 3;
     const progressPct = Math.round((clearedCount / Math.max(1, levels.length)) * 100);
 
+    const coords = levels.map((_, i) => getStaircaseCoord(i, levels.length));
+    const pathSegmentsHtml = levels
+      .slice(0, -1)
+      .map((lvl, i) => {
+        const a = coords[i];
+        const b = coords[i + 1];
+        const nextLvl = levels[i + 1];
+        const cleared = snap.completedLevelIds.includes(lvl.id);
+        const unlocked = snap.unlockedLevelIds.includes(nextLvl.id);
+        const cls = cleared ? 'done' : unlocked ? 'open' : 'locked';
+        return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" class="cmp-rail-seg ${cls}" />`;
+      })
+      .join('');
+
     container.innerHTML = `
       <div class="modal-sheet modal-sheet-wide cmp-sheet cmp-v2">
         <div class="sheet-head">
           <div class="cmp-title-wrap">
-            <span class="eyebrow">CAMPAIGN · CHAPTER ${String(chapter.order).padStart(2, '0')}</span>
-            <h2 class="sheet-title">${chUnlocked ? escapeHtml(chapter.name.toUpperCase()) : 'CLASSIFIED CHAPTER'}</h2>
+            <span class="eyebrow">CAMPAIGN · CH ${String(chapter.order).padStart(2, '0')}</span>
+            <h2 class="sheet-title">${chUnlocked ? escapeHtml(chapter.name.toUpperCase()) : 'LOCKED CHAPTER'}</h2>
           </div>
           <div class="cmp-head-actions">
             <button class="sheet-action-btn" type="button" data-cmp-classic>${UI_ICONS.bolt(13)}<span>CLASSIC</span></button>
@@ -183,42 +213,47 @@ export function renderCampaignMapInto(
               })
               .join('')}
           </div>
-          <div class="cmp-progress-pill">
-            <span class="t-am">★ ${chapterStars}/${maxChapterStars}</span>
-            <strong>${clearedCount}/${levels.length}</strong>
-            <div class="cmp-mini-track"><div class="cmp-mini-fill" style="width:${progressPct}%"></div></div>
-          </div>
+          ${
+            chUnlocked
+              ? `<div class="cmp-progress-pill">
+                  <span class="t-am">★ ${chapterStars}/${maxChapterStars}</span>
+                  <strong>${clearedCount}/${levels.length}</strong>
+                  <div class="cmp-mini-track"><div class="cmp-mini-fill" style="width:${progressPct}%"></div></div>
+                </div>`
+              : ''
+          }
         </div>
 
         ${
           chUnlocked
             ? `<div class="cmp-v2-body">
-                <div class="cmp-path-wrap" aria-label="${escapeHtml(chapter.name)} Progression Path">
-                  <div class="cmp-path-grid">
-                    ${levels
-                      .map((lvl, idx) => {
-                        const unlocked = snap.unlockedLevelIds.includes(lvl.id);
-                        const completed = snap.completedLevelIds.includes(lvl.id);
-                        const isSelected = lvl.id === selectedId;
-                        const isCurrent = unlocked && !completed;
-                        const rec = snap.levelRecords[lvl.id];
-                        const num = String(lvl.order ?? idx + 1).padStart(2, '0');
-                        const stepClass = idx % 2 === 0 ? 'step-high' : 'step-low';
-                        return `
-                          <button
-                            type="button"
-                            class="cmp-stage-node ${stepClass} ${completed ? 'completed' : unlocked ? 'unlocked' : 'locked'}${isSelected ? ' selected' : ''}${isCurrent ? ' current' : ''}"
-                            style="--stagger:${idx};--node-accent:${lvl.arena.theme.player}"
-                            data-cmp-node="${escapeHtml(lvl.id)}"
-                            aria-label="Stage ${num} ${escapeHtml(lvl.name)}"
-                          >
-                            <span class="cmp-stage-num">${num}</span>
-                            <span class="cmp-stage-stars">${completed ? renderStars(rec?.bestStars ?? 1) : unlocked ? '●' : '🔒'}</span>
-                          </button>
-                        `;
-                      })
-                      .join('')}
-                  </div>
+                <div class="cmp-path-stage" aria-label="${escapeHtml(chapter.name)} Progression Path">
+                  <svg class="cmp-rail-svg" viewBox="0 0 1000 320" preserveAspectRatio="none" aria-hidden="true">
+                    ${pathSegmentsHtml}
+                  </svg>
+                  ${levels
+                    .map((lvl, idx) => {
+                      const pt = coords[idx];
+                      const unlocked = snap.unlockedLevelIds.includes(lvl.id);
+                      const completed = snap.completedLevelIds.includes(lvl.id);
+                      const isSelected = lvl.id === selectedId;
+                      const isCurrent = unlocked && !completed;
+                      const rec = snap.levelRecords[lvl.id];
+                      const num = String(lvl.order ?? idx + 1).padStart(2, '0');
+                      return `
+                        <button
+                          type="button"
+                          class="cmp-path-node ${completed ? 'completed' : unlocked ? 'unlocked' : 'locked'}${isSelected ? ' selected' : ''}${isCurrent ? ' current' : ''}"
+                          style="left:${(pt.x / 10).toFixed(2)}%;top:${((pt.y / 320) * 100).toFixed(2)}%;--node-accent:${lvl.arena.theme.player}"
+                          data-cmp-node="${escapeHtml(lvl.id)}"
+                          aria-label="Stage ${num} ${escapeHtml(lvl.name)}"
+                        >
+                          <span class="cmp-stage-num">${num}</span>
+                          <span class="cmp-stage-stars">${completed ? renderStars(rec?.bestStars ?? 1) : unlocked ? '●' : '🔒'}</span>
+                        </button>
+                      `;
+                    })
+                    .join('')}
                 </div>
 
                 <div class="cmp-preview-col" data-cmp-preview>
@@ -227,8 +262,8 @@ export function renderCampaignMapInto(
               </div>`
             : `<div class="cmp-chapter-veil">
                 <div class="cmp-veil-lock" aria-hidden="true">🔒</div>
-                <h3>CHAPTER ${String(chapter.order).padStart(2, '0')} LOCKED</h3>
-                <p>Complete all stages in Chapter ${String(chapter.order - 1).padStart(2, '0')} to reveal these stages and unlock new challenges.</p>
+                <h3>CHAPTER ${String(chapter.order).padStart(2, '0')} SEALED</h3>
+                <p>Clear Chapter ${String(chapter.order - 1).padStart(2, '0')} to unlock this sector.</p>
                 <button class="arcade-play compact" type="button" data-cmp-ch="${escapeHtml(chapters[Math.max(0, chIdx - 1)].id)}">
                   <span class="arcade-play-core">RETURN TO CH ${String(chapter.order - 1).padStart(2, '0')}</span>
                 </button>

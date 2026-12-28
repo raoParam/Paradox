@@ -30,9 +30,8 @@ import {
   getDailyLoginStatus,
   type AtomicRunRewardSummary,
 } from '../game/progression/economy.ts';
-import { getEquippedCosmeticDef } from '../game/progression/cosmetics.ts';
+import { getSelectedProfileAvatar } from '../game/content/avatars.ts';
 import { computeRank, loadPlayerProfile } from '../game/progression/profile.ts';
-import { drawShipGeometry } from '../game/renderer.ts';
 
 export interface ScreensActions {
   onPlay: () => void;
@@ -291,13 +290,14 @@ export function createScreens(actions: ScreensActions): ScreensView {
     const activeEv = getActiveSeasonalEvents()[0] ?? null;
     const daily = generateDailyChallenge();
     const dailyDone = isDailyChallengeClaimed(daily.dateKey);
+    const avatar = getSelectedProfileAvatar();
 
     overlay.innerHTML = `
       <div class="lobby-artwork" aria-hidden="true"></div>
       <div class="lobby-v2-shell" data-tap-pass="1">
         <header class="lobby-topbar">
           <button class="lobby-id-chip" type="button" data-action="profile" aria-label="Open Player Profile">
-            <span class="lobby-avatar-mini"><canvas width="36" height="36" data-lobby-avatar aria-hidden="true"></canvas></span>
+            <span class="lobby-avatar-mini" style="border-color:${avatar.accent}88;background:${avatar.bg}">${avatar.svg}</span>
             <span class="lobby-id-meta">
               <strong>${escapeHtml(profile.username)}</strong>
               <small style="color:${rank.current.accent}">R${rank.current.index} · ${escapeHtml(rank.current.name)}</small>
@@ -353,7 +353,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
                   ${UI_ICONS.bolt(15)}
                   <span class="lm-meta">
                     <strong>CLASSIC</strong>
-                    <small>ARCADE SURVIVAL</small>
+                    <small>6 TIMELINES</small>
                   </span>
                 </button>
               </div>
@@ -362,17 +362,24 @@ export function createScreens(actions: ScreensActions): ScreensView {
 
           <aside class="lobby-side-zone stagger-4">
             <div class="lobby-live-panel">
+              <div class="lobby-panel-kicker">OPTIONAL MODES</div>
               <button class="lobby-event-tile daily" type="button" data-action="daily-challenge" style="--mc-accent:#fbbf24">
-                <span class="let-tag">DAILY CHALLENGE</span>
+                <div class="let-top">
+                  <span class="let-tag">DAILY CHALLENGE</span>
+                  <span class="let-reward">${dailyDone ? '✓ DONE' : `+${daily.rewardChronons} CR`}</span>
+                </div>
                 <strong>${escapeHtml(daily.title)}</strong>
-                <small>${dailyDone ? 'COMPLETED' : `+${daily.rewardChronons} CR · +${daily.rewardXp} XP`}</small>
+                <small>${daily.levelConfig.timeline.totalTimelines}T · ${daily.levelConfig.timeline.shardsPerTimeline} shards · ${escapeHtml(daily.modifierLabel)}</small>
               </button>
               ${
                 activeEv
                   ? `<button class="lobby-event-tile event" type="button" data-action="seasonal-event" style="--mc-accent:${activeEv.accent}">
-                      <span class="let-tag">LIVE EVENT</span>
+                      <div class="let-top">
+                        <span class="let-tag">LIMITED EVENT</span>
+                        <span class="let-reward">EXCLUSIVE SKIN</span>
+                      </div>
                       <strong>${escapeHtml(activeEv.name)}</strong>
-                      <small>${escapeHtml(activeEv.featuredAnomalyId.replace('_', ' ').toUpperCase())}</small>
+                      <small>${activeEv.levelConfig.timeline.totalTimelines}T · ${escapeHtml(activeEv.featuredAnomalyId.replace('_', ' ').toUpperCase())} · Milestone CR</small>
                     </button>`
                   : ''
               }
@@ -393,21 +400,6 @@ export function createScreens(actions: ScreensActions): ScreensView {
         </main>
       </div>
     `;
-
-    // Render live equipped ship avatar inside top-bar identity chip
-    const avatarCv = overlay.querySelector<HTMLCanvasElement>('[data-lobby-avatar]');
-    if (avatarCv) {
-      const shipDef = getEquippedCosmeticDef('ship');
-      const ctx = avatarCv.getContext('2d');
-      if (ctx && shipDef.ship) {
-        ctx.clearRect(0, 0, avatarCv.width, avatarCv.height);
-        ctx.save();
-        ctx.translate(avatarCv.width / 2, avatarCv.height / 2);
-        ctx.rotate(-0.45);
-        drawShipGeometry(ctx, shipDef.ship.kind, 11, shipDef.ship.primary, shipDef.ship.core, shipDef.ship.core);
-        ctx.restore();
-      }
-    }
 
     replayChipEl = overlay.querySelector<HTMLButtonElement>('[data-action="toggle-demo"]');
     lobbyFullscreenBtn = overlay.querySelector<HTMLButtonElement>('[data-action="fullscreen"]');

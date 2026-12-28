@@ -1,4 +1,9 @@
 import { loadUnifiedSave } from '../game/persistence/schema.ts';
+import {
+  PROFILE_AVATARS,
+  getSelectedProfileAvatar,
+  setSelectedProfileAvatar,
+} from '../game/content/avatars.ts';
 import { getEquippedCosmeticDef } from '../game/progression/cosmetics.ts';
 import {
   claimDailyLoginReward,
@@ -14,7 +19,6 @@ import {
   updatePlayerUsername,
 } from '../game/progression/profile.ts';
 import { ACHIEVEMENTS, REWARD_CONFIG } from '../game/progression/rewardsConfig.ts';
-import { drawShipGeometry } from '../game/renderer.ts';
 import { UI_ICONS } from './icons.ts';
 
 function escapeHtml(str: string): string {
@@ -42,20 +46,6 @@ export function renderProfileScreenInto(
 ): void {
   let feedbackMsg = '';
 
-  const drawAvatarCanvas = () => {
-    const cv = container.querySelector<HTMLCanvasElement>('[data-prof-avatar]');
-    if (!cv) return;
-    const shipDef = getEquippedCosmeticDef('ship');
-    const ctx = cv.getContext('2d');
-    if (!ctx || !shipDef.ship) return;
-    ctx.clearRect(0, 0, cv.width, cv.height);
-    ctx.save();
-    ctx.translate(cv.width / 2, cv.height / 2);
-    ctx.rotate(-0.45);
-    drawShipGeometry(ctx, shipDef.ship.kind, 20, shipDef.ship.primary, shipDef.ship.core, shipDef.ship.core);
-    ctx.restore();
-  };
-
   const draw = () => {
     const save = loadUnifiedSave();
     const profile = loadPlayerProfile();
@@ -65,6 +55,7 @@ export function renderProfileScreenInto(
     const classic = loadClassicRecord();
     const txs = getRecentTransactions(6);
     const banner = getEquippedCosmeticDef('banner');
+    const selectedAvatar = getSelectedProfileAvatar();
     const winRate =
       profile.runsPlayed > 0
         ? Math.round((profile.victories / profile.runsPlayed) * 100)
@@ -98,8 +89,8 @@ export function renderProfileScreenInto(
           <div class="prof-v2-left">
             <div class="prof-card prof-identity" style="border-color:${banner.banner?.border ?? 'rgba(0,245,160,0.32)'};background:${banner.banner?.gradient ?? 'rgba(7,12,20,0.88)'};box-shadow:0 0 24px ${banner.banner?.glow ?? 'transparent'}">
               <div class="prof-identity-row">
-                <div class="prof-avatar-box" style="border-color:${banner.accent}88">
-                  <canvas width="72" height="72" data-prof-avatar aria-hidden="true"></canvas>
+                <div class="prof-avatar-box" style="border-color:${selectedAvatar.accent}99;background:${selectedAvatar.bg}">
+                  ${selectedAvatar.svg}
                 </div>
                 <div class="prof-id-body">
                   <div class="prof-banner-tag" style="color:${banner.accent}">${escapeHtml(banner.banner?.badge ?? 'PILOT')}</div>
@@ -125,6 +116,23 @@ export function renderProfileScreenInto(
                   </div>
                 </div>
               </div>
+
+              <div class="prof-avatar-picker" role="radiogroup" aria-label="Select Profile Avatar">
+                ${PROFILE_AVATARS.map(
+                  (av) => `
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked="${av.id === selectedAvatar.id ? 'true' : 'false'}"
+                    aria-label="${escapeHtml(av.name)} avatar"
+                    title="${escapeHtml(av.name)}"
+                    class="prof-avatar-opt${av.id === selectedAvatar.id ? ' active' : ''}"
+                    style="--av-accent:${av.accent};background:${av.bg}"
+                    data-prof-avatar-opt="${escapeHtml(av.id)}"
+                  >${av.svg}</button>`
+                ).join('')}
+              </div>
+
               <div class="prof-sub-meta">
                 <span>PLAYTIME <strong>${formatPlaytime(profile.totalPlaytimeSec)}</strong></span>
                 <span>CLASSIC BEST <strong>${classic.bestScore}</strong></span>
@@ -224,11 +232,18 @@ export function renderProfileScreenInto(
       </div>
     `;
 
-    drawAvatarCanvas();
-
     container.querySelector('[data-prof-back]')?.addEventListener('click', callbacks.onBack);
     container.querySelector('[data-prof-guide]')?.addEventListener('click', () => callbacks.onOpenGuide?.());
     container.querySelector('[data-prof-settings]')?.addEventListener('click', () => callbacks.onOpenSettings?.());
+    container.querySelectorAll<HTMLButtonElement>('[data-prof-avatar-opt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.profAvatarOpt;
+        if (id && setSelectedProfileAvatar(id)) {
+          feedbackMsg = 'Avatar updated.';
+          draw();
+        }
+      });
+    });
     container.querySelector('[data-prof-name-form]')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const input = container.querySelector<HTMLInputElement>('[data-prof-name-input]');

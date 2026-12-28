@@ -377,6 +377,10 @@ const onResize = () => {
     lastIsLandscape = nowLandscape;
     // Clear stale touch/keyboard pointers when orientation flips without touching HP, timer, or replay data
     controls.resetPointers();
+    // Auto-pause active gameplay on portrait rotation; player must confirm RESUME after returning to landscape
+    if (!nowLandscape && window.innerWidth <= 900 && engine.sim.screen === 'playing') {
+      engine.pause();
+    }
   }
   engine.resize();
   controls.refreshLayout();
