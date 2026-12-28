@@ -72,11 +72,12 @@ export class ArenaRenderer {
     this.resize();
   }
 
-  public resize(): void {
+  public resize(lowEffects = false): void {
     const rect = this.canvas.parentElement?.getBoundingClientRect();
     const cssW = Math.max(1, rect?.width ?? window.innerWidth);
     const cssH = Math.max(1, rect?.height ?? window.innerHeight);
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dprCap = lowEffects ? 1.5 : 2;
+    this.dpr = Math.min(window.devicePixelRatio || 1, dprCap);
     this.width = cssW;
     this.height = cssH;
     this.canvas.width = Math.round(cssW * this.dpr);
@@ -155,6 +156,33 @@ export class ArenaRenderer {
       ctx.fillRect(0, 0, this.width, this.height);
       ctx.globalAlpha = 1;
     }
+  }
+
+  public getContext(): CanvasRenderingContext2D {
+    return this.ctx;
+  }
+
+  public getViewport(): { width: number; height: number; dpr: number } {
+    return { width: this.width, height: this.height, dpr: this.dpr };
+  }
+
+  /** Reuses real gameplay visuals inside the isolated living lobby hero canvas. */
+  public renderSharedEntities(
+    player: PlayerEntity,
+    playerTrail: readonly Vec2[],
+    clones: readonly CloneEntity[],
+    waves: readonly EnergyWave[],
+    shards: readonly EnergyShard[],
+    particles: readonly Particle[],
+    timeSec: number,
+    reducedMotion: boolean
+  ): void {
+    const ctx = this.ctx;
+    this.drawShards(ctx, shards, timeSec, reducedMotion);
+    this.drawWaves(ctx, waves);
+    this.drawClones(ctx, clones, timeSec, reducedMotion);
+    this.drawPlayer(ctx, player, playerTrail, timeSec);
+    this.drawParticles(ctx, particles);
   }
 
   private drawArena(ctx: CanvasRenderingContext2D, state: RenderState): void {

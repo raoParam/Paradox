@@ -18,7 +18,7 @@ import {
 import { InputController } from './input.ts';
 import { ReplayEngine } from './replay.ts';
 import { ArenaRenderer, type RenderState } from './renderer.ts';
-import { loadSettings, recordHighScore } from './state.ts';
+import { loadSettings, recordHighScore, saveLastLobbyRecording } from './state.ts';
 import {
   CLONE_PALETTE,
   GAME_CONFIG,
@@ -1305,7 +1305,8 @@ export class ParadoxSimulation {
       return;
     }
 
-    this.replay.commitTimeline();
+    const committed = this.replay.commitTimeline();
+    saveLastLobbyRecording(committed);
     this.timelinesSurvived = this.timeline;
     this.score += GAME_CONFIG.scorePerTimelineClear;
 
@@ -1532,9 +1533,17 @@ export class ParadoxEngine {
     return { ...this.settings };
   }
 
+  public getRenderer(): ArenaRenderer {
+    return this.renderer;
+  }
+
   public updateSettings(next: GameSettings): void {
+    const prevLow = this.settings.lowEffects;
     this.settings = { ...next };
     this.audio.configure(this.settings);
+    if (prevLow !== this.settings.lowEffects) {
+      this.renderer.resize(this.settings.lowEffects);
+    }
   }
 
   public start(): void {
@@ -1556,12 +1565,12 @@ export class ParadoxEngine {
   }
 
   public resize(): void {
-    this.renderer.resize();
+    this.renderer.resize(this.settings.lowEffects);
   }
 
   public startGame(): void {
     this.audio.unlock();
-    this.audio.playUiClick();
+    this.audio.playGameEnter();
     this.input.clearAll();
     this.accumulator = 0;
     this.sim.startNewRun();
@@ -1619,41 +1628,43 @@ export class ParadoxEngine {
           break;
         }
       }
-    } else if (this.sim.screen === 'menu' || this.sim.screen === 'victory' || this.sim.screen === 'gameover') {
+    } else if (this.sim.screen === 'victory' || this.sim.screen === 'gameover') {
       this.sim.step({ moveX: 0, moveY: 0, attackPressed: false, dashPressed: false });
     }
 
-    const renderState: RenderState = {
-      player: this.sim.player,
-      playerTrail: this.sim.playerTrail,
-      clones: this.sim.clones,
-      waves: this.sim.waves,
-      beams: this.sim.beams,
-      bombs: this.sim.bombs,
-      meteors: this.sim.meteors,
-      portalPair: this.sim.portalPair,
-      shards: this.sim.shards,
-      particles: this.sim.particles,
-      floatingTexts: this.sim.floatingTexts,
-      timeline: this.sim.timeline,
-      timeSec: this.sim.timeSec,
-      timeRemainingSec:
-        Math.max(0, GAME_CONFIG.ticksPerTimeline - this.sim.tickInTimeline) *
-        GAME_CONFIG.fixedDt,
-      transitionTicksRemaining: this.sim.transitionTicksRemaining,
-      transitionTotalTicks: GAME_CONFIG.transitionDurationTicks,
-      countdownValue: this.sim.getCountdownValue(),
-      activeAnomaly: this.sim.activeAnomaly,
-      arenaInset: this.sim.currentArenaInset,
-      timeFrozen: this.sim.timeFreezeTicks > 0,
-      shakeX: this.sim.shakeX,
-      shakeY: this.sim.shakeY,
-      flashAlpha: this.sim.flashAlpha,
-      flashColor: this.sim.flashColor,
-      isMenuBackdrop: this.sim.screen === 'menu',
-      settings: this.settings,
-    };
-    this.renderer.render(renderState);
+    if (this.sim.screen !== 'menu') {
+      const renderState: RenderState = {
+        player: this.sim.player,
+        playerTrail: this.sim.playerTrail,
+        clones: this.sim.clones,
+        waves: this.sim.waves,
+        beams: this.sim.beams,
+        bombs: this.sim.bombs,
+        meteors: this.sim.meteors,
+        portalPair: this.sim.portalPair,
+        shards: this.sim.shards,
+        particles: this.sim.particles,
+        floatingTexts: this.sim.floatingTexts,
+        timeline: this.sim.timeline,
+        timeSec: this.sim.timeSec,
+        timeRemainingSec:
+          Math.max(0, GAME_CONFIG.ticksPerTimeline - this.sim.tickInTimeline) *
+          GAME_CONFIG.fixedDt,
+        transitionTicksRemaining: this.sim.transitionTicksRemaining,
+        transitionTotalTicks: GAME_CONFIG.transitionDurationTicks,
+        countdownValue: this.sim.getCountdownValue(),
+        activeAnomaly: this.sim.activeAnomaly,
+        arenaInset: this.sim.currentArenaInset,
+        timeFrozen: this.sim.timeFreezeTicks > 0,
+        shakeX: this.sim.shakeX,
+        shakeY: this.sim.shakeY,
+        flashAlpha: this.sim.flashAlpha,
+        flashColor: this.sim.flashColor,
+        isMenuBackdrop: false,
+        settings: this.settings,
+      };
+      this.renderer.render(renderState);
+    }
 
     this.hudEmitCounter++;
     if (this.sim.screen !== this.lastReportedScreen || this.hudEmitCounter >= 2) {

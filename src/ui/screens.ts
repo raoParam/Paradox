@@ -1,4 +1,5 @@
 import { clearHighScores, loadHighScores, saveSettings } from '../game/state.ts';
+import type { LobbyDemoMode } from '../game/lobbyDemo.ts';
 import type {
   AbilityId,
   GameScreen,
@@ -16,6 +17,9 @@ export interface ScreensActions {
   onChooseAbility: (abilityId: AbilityId) => void;
   onSettingsChange: (next: GameSettings) => void;
   getSettings: () => GameSettings;
+  getLobbyDemoState: () => { mode: LobbyDemoMode; hasSaved: boolean };
+  onToggleLobbyDemoMode: () => void;
+  onLobbyBackdropTap: (clientX: number, clientY: number) => void;
 }
 
 export interface ScreensView {
@@ -23,6 +27,8 @@ export interface ScreensView {
   overlay: HTMLElement;
   updateHud: (snapshot: HudSnapshot) => void;
   showScreen: (screen: GameScreen, snapshot: HudSnapshot) => void;
+  syncLobbyDemoChip: (mode: LobbyDemoMode, hasSaved: boolean) => void;
+  playLaunchExit: () => void;
 }
 
 function escapeHtml(str: string): string {
@@ -101,45 +107,95 @@ export function createScreens(actions: ScreensActions): ScreensView {
   hud.querySelector<HTMLButtonElement>('[data-pause]')!.addEventListener('click', actions.onPause);
 
   const overlay = document.createElement('div');
-  overlay.className = 'overlay';
+  overlay.className = 'overlay lobby-mode';
+
+  // Tapping empty lobby background fires decorative energy pulse without blocking controls
+  overlay.addEventListener('pointerdown', (e) => {
+    if (!overlay.classList.contains('lobby-mode')) return;
+    if (e.target === overlay || (e.target instanceof HTMLElement && e.target.dataset.tapPass === '1')) {
+      actions.onLobbyBackdropTap(e.clientX, e.clientY);
+    }
+  });
 
   let currentModal: 'main' | 'howto' | 'scores' | 'settings' = 'main';
   let lastSnapshot: HudSnapshot | null = null;
+  let demoChipEl: HTMLButtonElement | null = null;
+
+  const updateDemoChip = (mode: LobbyDemoMode, hasSaved: boolean) => {
+    if (!demoChipEl) return;
+    if (!hasSaved) {
+      demoChipEl.textContent = 'LIVE DEMO';
+      demoChipEl.classList.remove('interactive');
+      demoChipEl.setAttribute('disabled', 'true');
+    } else {
+      demoChipEl.removeAttribute('disabled');
+      demoChipEl.classList.add('interactive');
+      demoChipEl.textContent = mode === 'replay' ? '↺ YOUR LAST RUN · SWITCH' : 'LIVE DEMO · LAST RUN';
+    }
+  };
 
   const renderMainMenu = () => {
+    overlay.className = 'overlay lobby-mode';
     const scores = loadHighScores();
     const bestScore = scores.length > 0 ? scores[0].score : 0;
+    const demoState = actions.getLobbyDemoState();
+
     overlay.innerHTML = `
-      <div class="panel menu-panel">
-        <div class="brand-mark">
-          <span class="brand-kicker">POWER &amp; CHAOS · 6 TIMELINES</span>
-          <h1 class="brand-title">PARADOX</h1>
-          <p class="brand-sub">Fight Your Past</p>
+      <div class="lobby-artwork" aria-hidden="true"></div>
+      <div class="lobby-layout" data-tap-pass="1">
+        <div class="lobby-dock">
+          <div class="lobby-brand lobby-anim-1">
+            <div class="lobby-eyebrow">
+              <span class="pulse-dot" aria-hidden="true"></span>
+              <span>POWER &amp; CHAOS</span>
+            </div>
+            <h1 class="lobby-title" data-text="PARADOX">PARADOX</h1>
+            <p class="lobby-tagline">FIGHT YOUR PAST</p>
+          </div>
+
+          <div class="lobby-meta-row lobby-anim-2">
+            <div class="meta-item">
+              <strong class="emerald">06</strong>
+              <span>TIMELINES</span>
+            </div>
+            <span class="meta-sep" aria-hidden="true"></span>
+            <div class="meta-item">
+              <strong class="amber">90s</strong>
+              <span>SURVIVE</span>
+            </div>
+            <span class="meta-sep" aria-hidden="true"></span>
+            <div class="meta-item">
+              <strong class="crimson">${bestScore}</strong>
+              <span>BEST</span>
+            </div>
+          </div>
+
+          <div class="lobby-actions lobby-anim-3">
+            <button class="play-cta" type="button" data-action="play">
+              <span class="play-cta-border" aria-hidden="true"></span>
+              <span class="play-cta-inner">
+                <span class="play-cta-label">PLAY</span>
+                <span class="play-cta-arrow" aria-hidden="true">▸</span>
+              </span>
+            </button>
+
+            <nav class="lobby-nav" aria-label="Game Menu">
+              <button class="lobby-link" type="button" data-action="howto">HOW TO PLAY</button>
+              <button class="lobby-link" type="button" data-action="scores">HIGH SCORES</button>
+              <button class="lobby-link" type="button" data-action="settings">SETTINGS</button>
+            </nav>
+          </div>
         </div>
-        <div class="brand-rules">
-          <div class="rule-stat emerald">
-            <strong>100 HP</strong>
-            <span>Persistent</span>
-          </div>
-          <div class="rule-stat amber">
-            <strong>3 SHARDS</strong>
-            <span>Per 15s</span>
-          </div>
-          <div class="rule-stat crimson">
-            <strong>${bestScore}</strong>
-            <span>Best Score</span>
-          </div>
-        </div>
-        <div class="btn-stack">
-          <button class="btn btn-primary" type="button" data-action="play">PLAY</button>
-          <div class="btn-grid">
-            <button class="btn" type="button" data-action="howto">HOW TO PLAY</button>
-            <button class="btn" type="button" data-action="scores">HIGH SCORES</button>
-          </div>
-          <button class="btn" type="button" data-action="settings">SETTINGS</button>
+
+        <div class="lobby-stage-hint" data-tap-pass="1">
+          <button class="demo-chip" type="button" data-action="toggle-demo"></button>
         </div>
       </div>
     `;
+
+    demoChipEl = overlay.querySelector<HTMLButtonElement>('[data-action="toggle-demo"]');
+    updateDemoChip(demoState.mode, demoState.hasSaved);
+
     overlay.querySelector('[data-action="play"]')?.addEventListener('click', actions.onPlay);
     overlay.querySelector('[data-action="howto"]')?.addEventListener('click', () => {
       currentModal = 'howto';
@@ -153,11 +209,18 @@ export function createScreens(actions: ScreensActions): ScreensView {
       currentModal = 'settings';
       renderSettings();
     });
+    demoChipEl?.addEventListener('click', () => {
+      if (actions.getLobbyDemoState().hasSaved) {
+        actions.onToggleLobbyDemoMode();
+      }
+    });
   };
 
   const renderHowTo = () => {
+    overlay.className = 'overlay modal-mode';
+    demoChipEl = null;
     overlay.innerHTML = `
-      <div class="panel">
+      <div class="panel panel-enter">
         <div class="panel-heading">
           <h2>How To Play</h2>
           <span class="tag">POWER &amp; CHAOS</span>
@@ -187,6 +250,8 @@ export function createScreens(actions: ScreensActions): ScreensView {
   };
 
   const renderHighScores = () => {
+    overlay.className = 'overlay modal-mode';
+    demoChipEl = null;
     const scores: HighScoreEntry[] = loadHighScores();
     const listHtml =
       scores.length === 0
@@ -206,7 +271,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
             .join('');
 
     overlay.innerHTML = `
-      <div class="panel">
+      <div class="panel panel-enter">
         <div class="panel-heading">
           <h2>High Scores</h2>
           <span class="tag">LOCAL</span>
@@ -229,9 +294,11 @@ export function createScreens(actions: ScreensActions): ScreensView {
   };
 
   const renderSettings = () => {
+    overlay.className = 'overlay modal-mode';
+    demoChipEl = null;
     const s = actions.getSettings();
     overlay.innerHTML = `
-      <div class="panel">
+      <div class="panel panel-enter">
         <div class="panel-heading">
           <h2>Settings</h2>
           <span class="tag">CONFIG</span>
@@ -256,6 +323,10 @@ export function createScreens(actions: ScreensActions): ScreensView {
           <div class="setting-row">
             <label for="opt-reduced">Reduced Motion<small>Tone down flashes and pulses</small></label>
             <input id="opt-reduced" class="toggle" type="checkbox" ${s.reducedMotion ? 'checked' : ''} />
+          </div>
+          <div class="setting-row">
+            <label for="opt-lowfx">Low Effects<small>Lighter visuals for older devices</small></label>
+            <input id="opt-lowfx" class="toggle" type="checkbox" ${s.lowEffects ? 'checked' : ''} />
           </div>
           <div class="setting-row">
             <label for="opt-left">Left-Handed Controls<small>Swap joystick and buttons</small></label>
@@ -290,6 +361,9 @@ export function createScreens(actions: ScreensActions): ScreensView {
     overlay.querySelector<HTMLInputElement>('#opt-reduced')?.addEventListener('change', (e) => {
       commit({ reducedMotion: (e.target as HTMLInputElement).checked });
     });
+    overlay.querySelector<HTMLInputElement>('#opt-lowfx')?.addEventListener('change', (e) => {
+      commit({ lowEffects: (e.target as HTMLInputElement).checked });
+    });
     overlay.querySelector<HTMLInputElement>('#opt-left')?.addEventListener('change', (e) => {
       commit({ leftHandedControls: (e.target as HTMLInputElement).checked });
     });
@@ -300,6 +374,8 @@ export function createScreens(actions: ScreensActions): ScreensView {
   };
 
   const renderAbilityChoice = (snap: HudSnapshot) => {
+    overlay.className = 'overlay modal-mode';
+    demoChipEl = null;
     const cardsHtml = snap.abilityChoices
       .map(
         (card, i) => `
@@ -328,7 +404,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
       : 'Choose an upgrade before Timeline 0' + (snap.timeline + 1) + ' begins';
 
     overlay.innerHTML = `
-      <div class="panel ability-panel">
+      <div class="panel ability-panel panel-enter">
         <div class="panel-heading">
           <h2>Timeline 0${snap.timeline} Cleared</h2>
           <span class="tag">CHOOSE ONE</span>
@@ -347,8 +423,10 @@ export function createScreens(actions: ScreensActions): ScreensView {
   };
 
   const renderPause = (snap: HudSnapshot) => {
+    overlay.className = 'overlay modal-mode';
+    demoChipEl = null;
     overlay.innerHTML = `
-      <div class="panel">
+      <div class="panel panel-enter">
         <div class="panel-heading">
           <h2>Paused</h2>
           <span class="tag">T0${snap.timeline} · ${formatTime(snap.timeRemainingSec)}s</span>
@@ -366,6 +444,8 @@ export function createScreens(actions: ScreensActions): ScreensView {
   };
 
   const renderEndScreen = (victory: boolean, snap: HudSnapshot) => {
+    overlay.className = 'overlay modal-mode';
+    demoChipEl = null;
     const st = snap.stats;
     const reasonText = victory
       ? 'Loop severed. You survived all six timelines against your past selves.'
@@ -374,7 +454,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
         : 'Signal lost — your HP reached 0.';
 
     overlay.innerHTML = `
-      <div class="panel">
+      <div class="panel panel-enter">
         <div class="panel-heading ${victory ? '' : 'crimson'}">
           <h2>${victory ? 'VICTORY' : 'PARADOX'}</h2>
           <span class="tag">${victory ? 'LOOP BROKEN' : 'GAME OVER'}</span>
@@ -428,6 +508,10 @@ export function createScreens(actions: ScreensActions): ScreensView {
   return {
     hud,
     overlay,
+    syncLobbyDemoChip: updateDemoChip,
+    playLaunchExit() {
+      overlay.classList.add('launching');
+    },
     updateHud(snap: HudSnapshot) {
       lastSnapshot = snap;
       const hpPct = Math.max(0, Math.min(100, (snap.hp / snap.maxHp) * 100));
@@ -446,7 +530,6 @@ export function createScreens(actions: ScreensActions): ScreensView {
         pipEls[i].classList.toggle('filled', i < snap.shardsCollected);
       }
 
-      // Active anomaly chip
       if (snap.activeAnomaly) {
         anomalyEl.classList.remove('hidden');
         anomalyEl.textContent = `${snap.activeAnomaly.icon} ${snap.activeAnomaly.name}`;
@@ -456,7 +539,6 @@ export function createScreens(actions: ScreensActions): ScreensView {
         anomalyEl.classList.add('hidden');
       }
 
-      // Combo pill
       if (snap.combo >= 2) {
         comboEl.classList.remove('hidden');
         comboEl.textContent = `x${snap.combo}`;
@@ -464,7 +546,6 @@ export function createScreens(actions: ScreensActions): ScreensView {
         comboEl.classList.add('hidden');
       }
 
-      // Passive badge summary
       const magCount = snap.passiveAbilities.filter((p) => p === 'magnetic_field').length;
       const hasRef = snap.passiveAbilities.includes('reflect');
       const passiveTags: string[] = [];
@@ -489,6 +570,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
     },
     showScreen(screen: GameScreen, snap: HudSnapshot) {
       lastSnapshot = snap;
+      overlay.classList.remove('launching');
       const isHudVisible = screen === 'playing' || screen === 'paused' || screen === 'ability_choice';
       hud.classList.toggle('hidden', !isHudVisible);
       overlay.classList.toggle('hidden', screen === 'playing');

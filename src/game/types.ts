@@ -255,6 +255,7 @@ export interface GameSettings {
   reducedMotion: boolean;
   leftHandedControls: boolean;
   vibrationEnabled: boolean;
+  lowEffects: boolean;
 }
 
 export interface HighScoreEntry {

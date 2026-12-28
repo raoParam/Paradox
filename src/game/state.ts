@@ -1,8 +1,11 @@
-import type { GameSettings, GameStats, HighScoreEntry } from './types.ts';
+import type { GameSettings, GameStats, HighScoreEntry, RecordedFrame, TimelineRecording } from './types.ts';
 
 const SCORES_KEY = 'paradox.highscores.v1';
 const SETTINGS_KEY = 'paradox.settings.v1';
+const LOBBY_RECORDING_KEY = 'paradox.last_recording.v1';
 const MAX_HIGH_SCORES = 8;
+const MAX_LOBBY_FRAMES = 900; // cap to 1 timeline (~15s @ 60Hz)
+const LOBBY_SAMPLE_STRIDE = 2; // store @ 30Hz to keep localStorage lightweight (~25-40 KB)
 
 export const DEFAULT_SETTINGS: GameSettings = {
   soundEnabled: true,
@@ -11,6 +14,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   reducedMotion: false,
   leftHandedControls: false,
   vibrationEnabled: true,
+  lowEffects: false,
 };
 
 function safeStorage(): Storage | null {
@@ -54,6 +58,10 @@ export function loadSettings(): GameSettings {
         typeof parsed.vibrationEnabled === 'boolean'
           ? parsed.vibrationEnabled
           : DEFAULT_SETTINGS.vibrationEnabled,
+      lowEffects:
+        typeof parsed.lowEffects === 'boolean'
+          ? parsed.lowEffects
+          : DEFAULT_SETTINGS.lowEffects,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -139,5 +147,92 @@ export function clearHighScores(): void {
     storage.removeItem(SCORES_KEY);
   } catch {
     // ignore storage errors
+  }
+}
+
+export interface CompactLobbyRecording {
+  stride: number;
+  frames: RecordedFrame[];
+  savedAtIso: string;
+}
+
+/**
+ * Persists a lightweight snapshot of a completed gameplay timeline for optional lobby replay.
+ * Never affects real scoring, progression, or high scores.
+ */
+export function saveLastLobbyRecording(recording: TimelineRecording): void {
+  const storage = safeStorage();
+  if (!storage || !recording.frames || recording.frames.length < 180) return;
+  try {
+    const compacted: RecordedFrame[] = [];
+    const limit = Math.min(recording.frames.length, MAX_LOBBY_FRAMES);
+    for (let i = 0; i < limit; i += LOBBY_SAMPLE_STRIDE) {
+      const f = recording.frames[i];
+      // Carry forward dash/attack triggers that occurred inside the skipped stride window
+      let dashTriggered = f.dashTriggered;
+      let attackTriggered = f.attackTriggered;
+      for (let j = 1; j < LOBBY_SAMPLE_STRIDE && i + j < limit; j++) {
+        dashTriggered = dashTriggered || recording.frames[i + j].dashTriggered;
+        attackTriggered = attackTriggered || recording.frames[i + j].attackTriggered;
+      }
+      compacted.push({
+        tick: i,
+        x: Math.round(f.x * 10) / 10,
+        y: Math.round(f.y * 10) / 10,
+        vx: Math.round(f.vx * 10) / 10,
+        vy: Math.round(f.vy * 10) / 10,
+        angle: Math.round(f.angle * 1000) / 1000,
+        isDashing: f.isDashing,
+        dashTriggered,
+        attackTriggered,
+      });
+    }
+    const payload: CompactLobbyRecording = {
+      stride: LOBBY_SAMPLE_STRIDE,
+      frames: compacted,
+      savedAtIso: new Date().toISOString(),
+    };
+    storage.setItem(LOBBY_RECORDING_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadLastLobbyRecording(): CompactLobbyRecording | null {
+  const storage = safeStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(LOBBY_RECORDING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CompactLobbyRecording>;
+    if (
+      !parsed ||
+      typeof parsed.stride !== 'number' ||
+      parsed.stride < 1 ||
+      parsed.stride > 6 ||
+      !Array.isArray(parsed.frames) ||
+      parsed.frames.length < 60
+    ) {
+      return null;
+    }
+    // Validate frame coordinates to guard against corrupted storage
+    const validFrames = parsed.frames.filter(
+      (f): f is RecordedFrame =>
+        f &&
+        typeof f.x === 'number' &&
+        Number.isFinite(f.x) &&
+        typeof f.y === 'number' &&
+        Number.isFinite(f.y) &&
+        typeof f.angle === 'number' &&
+        Number.isFinite(f.angle)
+    );
+    if (validFrames.length < 60) return null;
+    return {
+      stride: parsed.stride,
+      frames: validFrames,
+      savedAtIso: typeof parsed.savedAtIso === 'string' ? parsed.savedAtIso : '',
+    };
+  } catch {
+    return null;
   }
 }

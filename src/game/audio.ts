@@ -220,4 +220,17 @@ export class SoundEngine {
   public playUiClick(): void {
     this.tone('sine', 640, 480, 0.06, 0.08);
   }
+
+  public playLobbyPulse(): void {
+    // Only play if AudioContext is already unlocked by user interaction
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    this.tone('sine', 520, 780, 0.14, 0.06);
+    this.vibrate(8);
+  }
+
+  public playGameEnter(): void {
+    this.tone('sawtooth', 140, 620, 0.28, 0.11);
+    this.tone('triangle', 420, 960, 0.24, 0.1, 0.05);
+    this.vibrate([16, 22, 26]);
+  }
 }
