@@ -51,7 +51,11 @@ export function loadHighScores(): HighScoreEntry[] {
   return loadUnifiedSave(storage).highScores.slice(0, MAX_HIGH_SCORES);
 }
 
-export function recordHighScore(stats: GameStats, victory: boolean): {
+export function recordHighScore(
+  stats: GameStats,
+  victory: boolean,
+  levelMeta?: { levelId?: string; levelName?: string; totalTimelines?: number }
+): {
   entries: HighScoreEntry[];
   isNewBest: boolean;
 } {
@@ -66,6 +70,9 @@ export function recordHighScore(stats: GameStats, victory: boolean): {
     clonesDisabled: stats.clonesDisabled,
     victory,
     dateIso: new Date().toISOString(),
+    levelId: levelMeta?.levelId,
+    levelName: levelMeta?.levelName,
+    totalTimelines: levelMeta?.totalTimelines,
   };
 
   const merged = [...existing, entry]

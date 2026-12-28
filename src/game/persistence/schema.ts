@@ -19,12 +19,25 @@ export interface SaveHintsV2 {
   rotationDismissed: boolean;
 }
 
+export interface LevelRecordV2 {
+  attempts: number;
+  victories: number;
+  bestScore: number;
+  bestTimeSec: number | null;
+  bestHp: number;
+  completed: boolean;
+  lastPlayedIso: string;
+}
+
 export interface SaveProgressionV2 {
   selectedLevelId: string;
   selectedAvatarId: string | null;
   unlockedAchievementIds: string[];
   equippedCosmetics: Record<string, string>;
   wallet: Record<string, number>;
+  unlockedLevelIds: string[];
+  completedLevelIds: string[];
+  levelRecords: Record<string, LevelRecordV2>;
 }
 
 export interface SaveDataV2 {
@@ -61,6 +74,9 @@ export function createDefaultSaveData(nowIso = new Date().toISOString()): SaveDa
       unlockedAchievementIds: [],
       equippedCosmetics: {},
       wallet: {},
+      unlockedLevelIds: [],
+      completedLevelIds: [],
+      levelRecords: {},
     },
   };
 }
@@ -91,6 +107,41 @@ function sanitizeScores(raw: unknown): HighScoreEntry[] {
         typeof e.totalTimeSec === 'number'
     )
     .slice(0, 8);
+}
+
+function mergeHighScores(primary: HighScoreEntry[], legacy: HighScoreEntry[]): HighScoreEntry[] {
+  if (legacy.length === 0) return primary;
+  const byId = new Map<string, HighScoreEntry>();
+  for (const e of [...primary, ...legacy]) {
+    if (!e || typeof e.id !== 'string') continue;
+    if (!byId.has(e.id)) byId.set(e.id, e);
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (b.victory !== a.victory) return b.victory ? 1 : -1;
+      return b.totalTimeSec - a.totalTimeSec;
+    })
+    .slice(0, 8);
+}
+
+function sanitizeLevelRecords(raw: unknown): Record<string, LevelRecordV2> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, LevelRecordV2> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object') continue;
+    const r = val as Partial<LevelRecordV2>;
+    out[key] = {
+      attempts: typeof r.attempts === 'number' && Number.isFinite(r.attempts) && r.attempts >= 0 ? Math.floor(r.attempts) : 0,
+      victories: typeof r.victories === 'number' && Number.isFinite(r.victories) && r.victories >= 0 ? Math.floor(r.victories) : 0,
+      bestScore: typeof r.bestScore === 'number' && Number.isFinite(r.bestScore) && r.bestScore >= 0 ? r.bestScore : 0,
+      bestTimeSec: typeof r.bestTimeSec === 'number' && Number.isFinite(r.bestTimeSec) && r.bestTimeSec >= 0 ? r.bestTimeSec : null,
+      bestHp: typeof r.bestHp === 'number' && Number.isFinite(r.bestHp) && r.bestHp >= 0 ? r.bestHp : 0,
+      completed: Boolean(r.completed),
+      lastPlayedIso: typeof r.lastPlayedIso === 'string' ? r.lastPlayedIso : '',
+    };
+  }
+  return out;
 }
 
 function sanitizeRecording(raw: unknown): CompactLobbyRecording | null {
@@ -168,6 +219,13 @@ export function migrateSaveData(
             ? { ...prog.equippedCosmetics }
             : {},
         wallet: prog?.wallet && typeof prog.wallet === 'object' ? { ...prog.wallet } : {},
+        unlockedLevelIds: Array.isArray(prog?.unlockedLevelIds)
+          ? Array.from(new Set(prog.unlockedLevelIds.filter((id): id is string => typeof id === 'string')))
+          : [],
+        completedLevelIds: Array.isArray(prog?.completedLevelIds)
+          ? Array.from(new Set(prog.completedLevelIds.filter((id): id is string => typeof id === 'string')))
+          : [],
+        levelRecords: sanitizeLevelRecords(prog?.levelRecords),
       },
     };
   }
@@ -212,20 +270,25 @@ function safeParse(raw: string | null): unknown {
 }
 
 /**
- * Reads unified v2 save if present; otherwise migrates seamlessly from existing v1 keys
- * while leaving all v1 keys untouched for rollback safety.
+ * Reads unified v2 save if present and reconciles any newer legacy v1 high scores
+ * written during an OTA rollback; otherwise migrates cleanly from v1 keys.
  */
 export function loadUnifiedSave(storage?: StorageLike | null): SaveDataV2 {
   const s = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
   if (!s) return createDefaultSaveData();
   try {
     const v2Raw = safeParse(s.getItem(UNIFIED_SAVE_KEY));
+    const legacyScores = sanitizeScores(safeParse(s.getItem(LEGACY_KEYS.highScores)));
     if (v2Raw && typeof v2Raw === 'object' && (v2Raw as { schemaVersion?: unknown }).schemaVersion === 2) {
-      return migrateSaveData(v2Raw);
+      const migrated = migrateSaveData(v2Raw);
+      if (legacyScores.length > 0) {
+        migrated.highScores = mergeHighScores(migrated.highScores, legacyScores);
+      }
+      return migrated;
     }
     const legacy: LegacySaveBundle = {
       settings: safeParse(s.getItem(LEGACY_KEYS.settings)),
-      highScores: safeParse(s.getItem(LEGACY_KEYS.highScores)),
+      highScores: legacyScores,
       hudLayouts: safeParse(s.getItem(LEGACY_KEYS.hudLayouts)),
       hints: safeParse(s.getItem(LEGACY_KEYS.hints)),
       lastRecording: safeParse(s.getItem(LEGACY_KEYS.recording)),

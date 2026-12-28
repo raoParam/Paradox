@@ -11,9 +11,17 @@ import type {
 } from '../game/types.ts';
 import { ABILITY_ICONS, ANOMALY_ICONS, UI_ICONS } from './icons.ts';
 import { renderGuideMarkup, renderGuideSection, type GuideTabId } from './guide.ts';
+import { renderCampaignMapInto } from './campaignMap.ts';
+import { CHAPTER_1_CONFIG, getNextCampaignLevel } from '../game/content/campaign.ts';
+import type { LevelConfig } from '../game/content/levels.ts';
+import { loadCampaignSnapshot } from '../game/progression/campaign.ts';
 
 export interface ScreensActions {
   onPlay: () => void;
+  onStartLevel: (level: LevelConfig) => void;
+  onStartClassic: () => void;
+  onNextLevel: (nextLevel: LevelConfig) => void;
+  getActiveLevel: () => LevelConfig;
   onPause: () => void;
   onResume: () => void;
   onRestart: () => void;
@@ -146,7 +154,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
   const overlay = document.createElement('div');
   overlay.className = 'overlay lobby-mode';
 
-  let currentModal: 'main' | 'howto' | 'scores' | 'settings' = 'main';
+  let currentModal: 'main' | 'campaign' | 'howto' | 'scores' | 'settings' = 'main';
   let settingsOrigin: 'main' | 'paused' = 'main';
   let lastSnapshot: HudSnapshot | null = null;
   let lastAnomalyId = '';
@@ -270,9 +278,9 @@ export function createScreens(actions: ScreensActions): ScreensView {
           </div>
 
           <div class="hero-stats stagger-3">
-            <div class="hero-stat"><strong class="t-em">06</strong><span>TIMELINES</span></div>
+            <div class="hero-stat"><strong class="t-em">${String(loadCampaignSnapshot().completedLevelIds.filter((id) => CHAPTER_1_CONFIG.levelIds.includes(id)).length).padStart(2, '0')}/${CHAPTER_1_CONFIG.levelIds.length}</strong><span>CAMPAIGN</span></div>
             <span class="hero-stat-sep" aria-hidden="true"></span>
-            <div class="hero-stat"><strong class="t-am">90s</strong><span>LOOP</span></div>
+            <div class="hero-stat"><strong class="t-am">${String(actions.getActiveLevel().timeline.totalTimelines).padStart(2, '0')}T</strong><span>${actions.getActiveLevel().isCampaign ? 'NEXT STAGE' : 'CLASSIC'}</span></div>
             ${
               bestScore > 0
                 ? `<span class="hero-stat-sep" aria-hidden="true"></span>
@@ -291,6 +299,12 @@ export function createScreens(actions: ScreensActions): ScreensView {
             </button>
 
             <nav class="arcade-nav" aria-label="Main Menu">
+              <button class="arcade-nav-item" type="button" data-action="campaign">
+                ${UI_ICONS.echo(15)}<span>CAMPAIGN</span>
+              </button>
+              <button class="arcade-nav-item" type="button" data-action="classic">
+                ${UI_ICONS.bolt(15)}<span>CLASSIC</span>
+              </button>
               <button class="arcade-nav-item" type="button" data-action="howto">
                 ${UI_ICONS.guide(15)}<span>GUIDE</span>
               </button>
@@ -341,6 +355,11 @@ export function createScreens(actions: ScreensActions): ScreensView {
       overlay.querySelector('[data-rotation-hint]')?.remove();
     });
     overlay.querySelector('[data-action="play"]')?.addEventListener('click', actions.onPlay);
+    overlay.querySelector('[data-action="campaign"]')?.addEventListener('click', () => {
+      currentModal = 'campaign';
+      swapView(renderCampaignMap);
+    });
+    overlay.querySelector('[data-action="classic"]')?.addEventListener('click', actions.onStartClassic);
     overlay.querySelector('[data-action="howto"]')?.addEventListener('click', () => {
       currentModal = 'howto';
       swapView(renderHowTo);
@@ -358,6 +377,25 @@ export function createScreens(actions: ScreensActions): ScreensView {
       if (actions.getLobbyDemoState().hasSaved) {
         actions.onToggleLobbyDemoMode();
       }
+    });
+  };
+
+  const renderCampaignMap = (selectedLevelId?: string) => {
+    overlay.className = 'overlay modal-mode';
+    replayChipEl = null;
+    renderCampaignMapInto(overlay, selectedLevelId, {
+      onBack: () => {
+        currentModal = 'main';
+        swapView(renderMainMenu);
+      },
+      onStartLevel: (level) => {
+        currentModal = 'main';
+        actions.onStartLevel(level);
+      },
+      onStartClassic: () => {
+        currentModal = 'main';
+        actions.onStartClassic();
+      },
     });
   };
 
@@ -412,7 +450,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
             <span class="ledger-rank">0${idx + 1}</span>
             <div class="ledger-meta">
               <strong>${entry.score} <small>PTS</small></strong>
-              <span>T${entry.timelinesSurvived}/6 · ${entry.totalTimeSec.toFixed(1)}s · ${entry.shardsCollected} shards · ${escapeHtml(formatDate(entry.dateIso))}</span>
+              <span>${entry.levelName ? `${escapeHtml(entry.levelName.toUpperCase())} · ` : ''}T${entry.timelinesSurvived}/${entry.totalTimelines ?? 6} · ${entry.totalTimeSec.toFixed(1)}s · ${entry.shardsCollected} shards · ${escapeHtml(formatDate(entry.dateIso))}</span>
             </div>
             <span class="ledger-state ${entry.victory ? 'win' : ''}">${entry.victory ? 'WIN' : 'LOST'}</span>
           </div>`
@@ -656,8 +694,10 @@ export function createScreens(actions: ScreensActions): ScreensView {
     overlay.className = `overlay modal-mode end-mode ${victory ? 'end-win' : 'end-loss'}`;
     replayChipEl = null;
     const st = snap.stats;
+    const activeLvl = actions.getActiveLevel();
+    const nextLvl = victory && activeLvl.isCampaign ? getNextCampaignLevel(activeLvl.id) : null;
     const reasonText = victory
-      ? 'Loop severed. All six timelines survived against your past selves.'
+      ? `Loop severed. All ${snap.totalTimelines} timeline${snap.totalTimelines === 1 ? '' : 's'} survived against your past selves.`
       : st.endReason === 'missed_shards'
         ? `Timeline collapsed — ${st.shardsCollectedInTimeline}/${snap.shardsRequired} shards secured.`
         : 'Signal lost — HP reached zero.';
@@ -666,7 +706,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
       <div class="end-stage panel-enter">
         <div class="end-ring" aria-hidden="true"></div>
         <div class="end-head">
-          <span class="blade-kicker ${victory ? 't-em' : 't-cr'}">${victory ? 'LOOP BROKEN' : 'GAME OVER'}</span>
+          <span class="blade-kicker ${victory ? 't-em' : 't-cr'}">${victory ? 'LOOP BROKEN' : 'GAME OVER'}${activeLvl.name ? ` · ${escapeHtml(activeLvl.name.toUpperCase())}` : ''}</span>
           <h2 class="end-title">${victory ? 'VICTORY' : 'PARADOX'}</h2>
           ${st.newHighScore ? `<span class="new-best-pill">NEW HIGH SCORE</span>` : ''}
           <p class="blade-note">${reasonText}</p>
@@ -687,15 +727,31 @@ export function createScreens(actions: ScreensActions): ScreensView {
         </div>
 
         <div class="blade-actions-row end-actions">
-          <button class="arcade-play compact" type="button" data-action="restart">
-            <span class="arcade-play-glow" aria-hidden="true"></span>
-            <span class="arcade-play-core">${UI_ICONS.restart(14)}<span>PLAY AGAIN</span></span>
-          </button>
+          ${
+            nextLvl
+              ? `<button class="arcade-play compact" type="button" data-action="next-level">
+                  <span class="arcade-play-glow" aria-hidden="true"></span>
+                  <span class="arcade-play-core">${UI_ICONS.play(13)}<span>NEXT LEVEL</span></span>
+                </button>`
+              : `<button class="arcade-play compact" type="button" data-action="restart">
+                  <span class="arcade-play-glow" aria-hidden="true"></span>
+                  <span class="arcade-play-core">${UI_ICONS.restart(14)}<span>${victory ? 'PLAY AGAIN' : 'RETRY'}</span></span>
+                </button>`
+          }
+          ${nextLvl ? `<button class="blade-cta" type="button" data-action="restart">RETRY</button>` : ''}
+          ${activeLvl.isCampaign ? `<button class="blade-cta" type="button" data-action="campaign-map">MAP</button>` : ''}
           <button class="blade-cta" type="button" data-action="menu">LOBBY</button>
         </div>
       </div>
     `;
+    if (nextLvl) {
+      overlay.querySelector('[data-action="next-level"]')?.addEventListener('click', () => actions.onNextLevel(nextLvl));
+    }
     overlay.querySelector('[data-action="restart"]')?.addEventListener('click', actions.onRestart);
+    overlay.querySelector('[data-action="campaign-map"]')?.addEventListener('click', () => {
+      currentModal = 'campaign';
+      swapView(() => renderCampaignMap(nextLvl?.id ?? activeLvl.id));
+    });
     overlay.querySelector('[data-action="menu"]')?.addEventListener('click', actions.onMenu);
   };
 
@@ -806,7 +862,8 @@ export function createScreens(actions: ScreensActions): ScreensView {
       if (screen === 'menu') {
         settingsOrigin = 'main';
         swapView(() => {
-          if (currentModal === 'howto') renderHowTo();
+          if (currentModal === 'campaign') renderCampaignMap();
+          else if (currentModal === 'howto') renderHowTo();
           else if (currentModal === 'scores') renderHighScores();
           else if (currentModal === 'settings') renderSettings();
           else renderMainMenu();

@@ -267,6 +267,9 @@ export interface HighScoreEntry {
   clonesDisabled: number;
   victory: boolean;
   dateIso: string;
+  levelId?: string;
+  levelName?: string;
+  totalTimelines?: number;
 }
 
 export interface GameStats {
@@ -320,6 +323,9 @@ export interface HudSnapshot {
   inTransition: boolean;
   countdownValue: number; // 3, 2, 1, or 0 when live
   score: number;
+  levelId?: string;
+  levelName?: string;
+  isCampaign?: boolean;
   stats: GameStats;
 }
 

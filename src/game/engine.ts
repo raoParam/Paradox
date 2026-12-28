@@ -1322,12 +1322,6 @@ export class ParadoxSimulation {
       ) {
         shard.collected = true;
         this.shardsCollectedInTimeline++;
-        this.hooks.onShardCollected?.({
-          levelId: this.level.id,
-          timeline: this.timeline,
-          combo: this.combo,
-          totalShards: this.shardsCollectedTotal,
-        });
         this.shardsCollectedTotal++;
 
         // Shard combo system
@@ -1338,6 +1332,13 @@ export class ParadoxSimulation {
         }
         this.comboTimerTicks = this.level.timeline.comboWindowTicks;
         this.maxCombo = Math.max(this.maxCombo, this.combo);
+
+        this.hooks.onShardCollected?.({
+          levelId: this.level.id,
+          timeline: this.timeline,
+          combo: this.combo,
+          totalShards: this.shardsCollectedTotal,
+        });
 
         const comboBonus = (this.combo - 1) * this.level.scoring.perComboBonus;
         const gain = this.level.scoring.perShard + comboBonus;
@@ -1409,7 +1410,11 @@ export class ParadoxSimulation {
     else this.audio?.playGameOver();
 
     const stats = this.getStats();
-    const res = recordHighScore(stats, victory);
+    const res = recordHighScore(stats, victory, {
+      levelId: this.level.id,
+      levelName: this.level.name,
+      totalTimelines: this.level.timeline.totalTimelines,
+    });
     this.newHighScore = res.isNewBest;
     this.hooks.onRunEnded?.({
       levelId: this.level.id,
@@ -1541,8 +1546,13 @@ export class ParadoxSimulation {
       shardsCollected: this.shardsCollectedInTimeline,
       shardsRequired: this.level.timeline.shardsPerTimeline,
       attackCooldownRatio:
-        this.player.attackCooldownTicks / Math.max(1, this.getEffectiveAttackCooldownTicks()),
-      dashCooldownRatio: this.player.dashCooldownTicks / this.level.player.dashCooldownTicks,
+        this.player.attackCooldownTicks === 0
+          ? 0
+          : this.player.attackCooldownTicks / Math.max(1, this.getEffectiveAttackCooldownTicks()),
+      dashCooldownRatio:
+        this.player.dashCooldownTicks === 0
+          ? 0
+          : this.player.dashCooldownTicks / Math.max(1, this.level.player.dashCooldownTicks),
       activeAbilityId: this.activeAbilityId,
       activeAbilityName: activeDef?.name ?? '',
       activeAbilityIcon: activeDef?.icon ?? '',
@@ -1571,6 +1581,9 @@ export class ParadoxSimulation {
       inTransition: this.transitionTicksRemaining > 0,
       countdownValue: this.getCountdownValue(),
       score: this.score,
+      levelId: this.level.id,
+      levelName: this.level.name,
+      isCampaign: Boolean(this.level.isCampaign),
       stats: this.getStats(),
     };
   }
@@ -1586,6 +1599,7 @@ export class ParadoxEngine {
   private readonly renderer: ArenaRenderer;
   private settings: GameSettings;
   private callbacks: EngineCallbacks;
+  private progressionHooks: ProgressionHooks = NOOP_PROGRESSION_HOOKS;
 
   private rafId: number | null = null;
   private lastTimestamp = 0;
@@ -1594,11 +1608,17 @@ export class ParadoxEngine {
   private hudEmitCounter = 0;
   private detachWindowInput?: () => void;
 
-  constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks = {}, levelConfig: LevelConfig = BASELINE_LEVEL_CONFIG) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    callbacks: EngineCallbacks = {},
+    levelConfig: LevelConfig = BASELINE_LEVEL_CONFIG,
+    progressionHooks: ProgressionHooks = NOOP_PROGRESSION_HOOKS
+  ) {
     this.callbacks = callbacks;
+    this.progressionHooks = progressionHooks;
     this.settings = loadSettings();
     this.audio.configure(this.settings);
-    this.sim = new ParadoxSimulation(this.audio, { levelConfig });
+    this.sim = new ParadoxSimulation(this.audio, { levelConfig, progressionHooks });
     this.renderer = new ArenaRenderer(canvas);
 
     this.input.setPauseCallback(() => {
@@ -1621,6 +1641,11 @@ export class ParadoxEngine {
     return this.sim.level;
   }
 
+  public setProgressionHooks(hooks: ProgressionHooks): void {
+    this.progressionHooks = hooks;
+    this.sim.setProgressionHooks(hooks);
+  }
+
   public setLevel(levelOrId: string | LevelConfig): void {
     const resolved = typeof levelOrId === "string" ? levelRegistry.get(levelOrId) : levelOrId;
     const validation = validateLevelConfig(resolved);
@@ -1629,7 +1654,10 @@ export class ParadoxEngine {
     }
     this.input.clearAll();
     this.accumulator = 0;
-    this.sim = new ParadoxSimulation(this.audio, { levelConfig: resolved });
+    this.sim = new ParadoxSimulation(this.audio, {
+      levelConfig: resolved,
+      progressionHooks: this.progressionHooks,
+    });
     this.renderer.setLevel(resolved);
     this.syncScreenAndHud(true);
   }

@@ -60,6 +60,16 @@ const COLORS = {
   shardCore: '#fef3c7',
 };
 
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return hex;
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return hex;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export class ArenaRenderer {
   private ctx: CanvasRenderingContext2D;
   private width = 1;
@@ -114,15 +124,14 @@ export class ArenaRenderer {
   }
 
   public render(state: RenderState): void {
-    const ctx = this.ctx;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-
-    ctx.fillStyle = COLORS.bg;
-    ctx.fillRect(0, 0, this.width, this.height);
-
     if (state.level && state.level !== this.level) {
       this.level = state.level;
     }
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    ctx.fillStyle = this.level.arena.theme.background;
+    ctx.fillRect(0, 0, this.width, this.height);
     // Responsive arena framing driven by LevelConfig dimensions
     const { originX, originY, scale } = this.computeArenaFrame(state.isMenuBackdrop);
 
@@ -204,16 +213,18 @@ export class ArenaRenderer {
   }
 
   private drawArena(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    const theme = this.level.arena.theme;
     const m = this.level.arena.margin;
     const w = this.level.arena.width - m * 2;
     const h = this.level.arena.height - m * 2;
+    const cx = this.level.arena.width / 2;
+    const cy = this.level.arena.height / 2;
 
     ctx.fillStyle =
-      state.activeAnomaly?.id === 'frozen_ground' ? '#071019' : COLORS.arenaFloor;
+      state.activeAnomaly?.id === 'frozen_ground' ? '#071019' : theme.floor;
     ctx.fillRect(m, m, w, h);
 
-    const center = this.level.arena.width / 2;
-    const vig = ctx.createRadialGradient(center, center, 40, center, center, w * 0.62);
+    const vig = ctx.createRadialGradient(cx, cy, 40, cx, cy, Math.max(w, h) * 0.62);
     vig.addColorStop(
       0,
       state.activeAnomaly?.id === 'frozen_ground'
@@ -260,7 +271,7 @@ export class ArenaRenderer {
       Math.min(1, state.timeRemainingSec / this.level.timeline.durationSec)
     );
     ctx.save();
-    ctx.translate(center, center);
+    ctx.translate(cx, cy);
     ctx.beginPath();
     ctx.arc(0, 0, 86, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
@@ -275,7 +286,7 @@ export class ArenaRenderer {
         ? 'rgba(255, 46, 85, 0.45)'
         : state.activeAnomaly
           ? state.activeAnomaly.accent
-          : 'rgba(0, 245, 160, 0.24)';
+          : hexToRgba(theme.player, 0.24);
       ctx.globalAlpha = urgent ? 1 : 0.42;
       ctx.lineWidth = 3;
       ctx.stroke();
@@ -285,18 +296,19 @@ export class ArenaRenderer {
       ctx.font = '700 68px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`0${state.timeline}`, 0, 4);
+      ctx.fillText(String(state.timeline).padStart(2, '0'), 0, 4);
     }
     ctx.restore();
 
     // Outer boundary
-    ctx.strokeStyle = COLORS.wall;
+    ctx.strokeStyle = theme.wall;
     ctx.lineWidth = 2;
     ctx.strokeRect(m, m, w, h);
 
     // Corner brackets
     const bLen = 30;
-    const accent = state.activeAnomaly?.accent ?? (state.timeline >= 5 ? '#ff2e55' : COLORS.player);
+    const isLate = state.timeline >= Math.max(2, this.level.timeline.totalTimelines - 1);
+    const accent = state.activeAnomaly?.accent ?? (isLate && this.level.timeline.totalTimelines >= 5 ? '#ff2e55' : theme.player);
     ctx.strokeStyle = accent;
     ctx.globalAlpha = 0.78;
     ctx.lineWidth = 3;
@@ -312,12 +324,13 @@ export class ArenaRenderer {
   private drawAnomalyUnderlay(ctx: CanvasRenderingContext2D, state: RenderState): void {
     const anomaly = state.activeAnomaly;
     if (!anomaly || state.isMenuBackdrop) return;
-    const center = this.level.arena.width / 2;
+    const cx = this.level.arena.width / 2;
+    const cy = this.level.arena.height / 2;
 
     if (anomaly.id === 'black_hole') {
       const pullR = anomaly.blackHolePullRadius ?? 290;
       ctx.save();
-      ctx.translate(center, center);
+      ctx.translate(cx, cy);
 
       ctx.beginPath();
       ctx.arc(0, 0, pullR, 0, Math.PI * 2);
@@ -607,7 +620,7 @@ export class ArenaRenderer {
         ctx.arc(0, 0, wave.radius, 0, Math.PI * 2);
         ctx.stroke();
       } else if (wave.owner === 'player') {
-        const color = wave.reflected ? '#a7f3d0' : COLORS.player;
+        const color = wave.reflected ? '#a7f3d0' : this.level.arena.theme.player;
         ctx.beginPath();
         ctx.arc(0, 0, wave.radius, 0, Math.PI * 2);
         ctx.fillStyle = wave.reflected ? 'rgba(167, 243, 208, 0.16)' : 'rgba(0, 245, 160, 0.14)';
@@ -734,12 +747,13 @@ export class ArenaRenderer {
     const blinkSkip =
       player.invulnTicks > 0 && Math.floor(player.invulnTicks / 4) % 2 === 0;
 
+    const playerColor = this.level.arena.theme.player;
     for (let i = 0; i < trail.length; i++) {
       const pt = trail[i];
       const ratio = (i + 1) / (trail.length + 1);
       ctx.save();
       ctx.globalAlpha = ratio * (isDashing ? 0.5 : isGhost ? 0.3 : 0.22);
-      ctx.fillStyle = isGhost ? '#c4b5fd' : COLORS.player;
+      ctx.fillStyle = isGhost ? '#c4b5fd' : playerColor;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, player.radius * (0.4 + ratio * 0.45), 0, Math.PI * 2);
       ctx.fill();
@@ -760,7 +774,7 @@ export class ArenaRenderer {
     if (isProtected) {
       ctx.beginPath();
       ctx.arc(0, 0, player.radius + 10, 0, Math.PI * 2);
-      ctx.strokeStyle = COLORS.player;
+      ctx.strokeStyle = playerColor;
       ctx.globalAlpha = 0.78;
       ctx.lineWidth = 2;
       ctx.setLineDash([8, 6]);
@@ -773,7 +787,7 @@ export class ArenaRenderer {
 
     ctx.beginPath();
     ctx.arc(0, 0, player.radius + 9, 0, Math.PI * 2);
-    ctx.fillStyle = isGhost ? 'rgba(196, 181, 253, 0.22)' : COLORS.playerGlow;
+    ctx.fillStyle = isGhost ? 'rgba(196, 181, 253, 0.22)' : hexToRgba(playerColor, 0.28);
     ctx.fill();
 
     if (!blinkSkip) {
@@ -787,7 +801,7 @@ export class ArenaRenderer {
       ctx.lineTo(-r * 0.76, r * 0.86);
       ctx.closePath();
 
-      ctx.fillStyle = player.hitFlashTicks > 0 ? '#ff2e55' : isGhost ? '#c4b5fd' : COLORS.player;
+      ctx.fillStyle = player.hitFlashTicks > 0 ? '#ff2e55' : isGhost ? '#c4b5fd' : playerColor;
       ctx.fill();
       ctx.strokeStyle = COLORS.playerCore;
       ctx.lineWidth = 1.8;
@@ -859,21 +873,23 @@ export class ArenaRenderer {
 
   private drawTransitionOverlay(ctx: CanvasRenderingContext2D, state: RenderState): void {
     if (state.transitionTicksRemaining <= 0 || state.isMenuBackdrop) return;
-    const progress = 1 - state.transitionTicksRemaining / state.transitionTotalTicks;
+    const theme = this.level.arena.theme;
+    const progress = 1 - state.transitionTicksRemaining / Math.max(1, state.transitionTotalTicks);
     const alpha = Math.sin(progress * Math.PI);
-    const center = this.level.arena.width / 2;
-    const accent = state.activeAnomaly?.accent ?? (state.timeline === 1 ? COLORS.player : '#ff2e55');
+    const cx = this.level.arena.width / 2;
+    const cy = this.level.arena.height / 2;
+    const accent = state.activeAnomaly?.accent ?? (state.timeline === 1 ? theme.player : '#ff2e55');
 
     ctx.save();
     if (!state.settings.reducedMotion) {
       // Fragmented counter-rotating shockwave rings
       ctx.save();
-      ctx.translate(center, center);
+      ctx.translate(cx, cy);
       ctx.rotate(progress * 1.4);
       ctx.strokeStyle = accent;
       ctx.globalAlpha = alpha * 0.72;
       ctx.lineWidth = 3;
-      const r1 = 90 + progress * this.level.arena.width * 0.56;
+      const r1 = 90 + progress * Math.max(this.level.arena.width, this.level.arena.height) * 0.56;
       for (let i = 0; i < 4; i++) {
         ctx.beginPath();
         ctx.arc(0, 0, r1, i * (Math.PI / 2) + 0.14, i * (Math.PI / 2) + 1.05);
@@ -890,59 +906,62 @@ export class ArenaRenderer {
       ctx.restore();
 
       // Subtle horizontal temporal scan veil
-      const veilGrad = ctx.createLinearGradient(0, center - 90, 0, center + 90);
+      const veilGrad = ctx.createLinearGradient(0, cy - 90, 0, cy + 90);
       veilGrad.addColorStop(0, 'rgba(4, 6, 10, 0)');
       veilGrad.addColorStop(0.5, 'rgba(4, 6, 10, 0.84)');
       veilGrad.addColorStop(1, 'rgba(4, 6, 10, 0)');
       ctx.globalAlpha = Math.min(1, alpha * 1.4);
       ctx.fillStyle = veilGrad;
-      ctx.fillRect(0, center - 110, this.level.arena.width, 220);
+      ctx.fillRect(0, cy - 110, this.level.arena.width, 220);
     }
 
     // Razor hairline rules instead of rectangular box
     ctx.globalAlpha = Math.min(1, alpha * 1.5);
-    const halfLine = 220 * (state.settings.reducedMotion ? 1 : Math.min(1, progress * 3.2));
+    const halfLine = Math.min(220, cx - 24) * (state.settings.reducedMotion ? 1 : Math.min(1, progress * 3.2));
     ctx.strokeStyle = accent;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(center - halfLine, center - 54);
-    ctx.lineTo(center + halfLine, center - 54);
-    ctx.moveTo(center - halfLine, center + 54);
-    ctx.lineTo(center + halfLine, center + 54);
+    ctx.moveTo(cx - halfLine, cy - 54);
+    ctx.lineTo(cx + halfLine, cy - 54);
+    ctx.moveTo(cx - halfLine, cy + 54);
+    ctx.lineTo(cx + halfLine, cy + 54);
     ctx.stroke();
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#f8fafc';
     ctx.font = '900 42px ui-sans-serif, system-ui, -apple-system, sans-serif';
-    ctx.fillText(`TIMELINE 0${state.timeline}`, center, center - 18);
+    ctx.fillText(`TIMELINE ${String(state.timeline).padStart(2, '0')}`, cx, cy - 18);
 
     if (state.activeAnomaly) {
       ctx.fillStyle = accent;
       ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(`ANOMALY // ${state.activeAnomaly.name}`, center, center + 16);
+      ctx.fillText(`ANOMALY // ${state.activeAnomaly.name}`, cx, cy + 16);
       ctx.fillStyle = '#cbd5e1';
       ctx.font = '500 12px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(state.activeAnomaly.description, center, center + 38);
+      ctx.fillText(state.activeAnomaly.description, cx, cy + 38);
     } else {
-      ctx.fillStyle = COLORS.player;
+      const n = this.level.timeline.shardsPerTimeline;
+      const d = this.level.timeline.durationSec;
+      ctx.fillStyle = theme.player;
       ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText('COLLECT 3 SHARDS · SURVIVE 15S', center, center + 22);
+      ctx.fillText(`COLLECT ${n} SHARD${n === 1 ? '' : 'S'} · SURVIVE ${d}S`, cx, cy + 22);
     }
     ctx.restore();
   }
 
   private drawCountdownOverlay(ctx: CanvasRenderingContext2D, state: RenderState): void {
     if (state.countdownValue <= 0 || state.isMenuBackdrop) return;
-    const center = this.level.arena.width / 2;
-    const beatFrac =
-      (state.timeSec * 60) % this.level.timeline.countdownTicksPerBeat / this.level.timeline.countdownTicksPerBeat;
+    const cx = this.level.arena.width / 2;
+    const cy = this.level.arena.height / 2;
+    const beatTicks = Math.max(1, this.level.timeline.countdownTicksPerBeat);
+    const beatFrac = ((state.timeSec * this.level.timeline.ticksPerSecond) % beatTicks) / beatTicks;
     ctx.save();
-    ctx.translate(center, center);
+    ctx.translate(cx, cy);
 
     // Fragmented pulsing reticle ring
     const ringR = 54 + (state.settings.reducedMotion ? 0 : beatFrac * 18);
-    ctx.strokeStyle = COLORS.player;
+    ctx.strokeStyle = this.level.arena.theme.player;
     ctx.globalAlpha = state.settings.reducedMotion ? 0.85 : 1 - beatFrac * 0.45;
     ctx.lineWidth = 2.4;
     ctx.rotate(state.settings.reducedMotion ? 0 : state.timeSec * 1.4);

@@ -22,6 +22,9 @@ export interface LevelConfig {
   readonly chapterId: string;
   readonly name: string;
   readonly subtitle: string;
+  readonly order?: number;
+  readonly difficulty?: 1 | 2 | 3 | 4 | 5;
+  readonly isCampaign?: boolean;
   readonly player: {
     readonly maxHp: number;
     readonly radius: number;
@@ -128,6 +131,9 @@ export function validateLevelConfig(cfg: LevelConfig): LevelValidationResult {
   checkInt('player.dashDurationTicks', cfg.player.dashDurationTicks);
   checkInt('player.dashCooldownTicks', cfg.player.dashCooldownTicks, true);
   checkPos('player.attackRadius', cfg.player.attackRadius);
+  if (cfg.player.attackRadius < cfg.player.radius) {
+    errors.push('player.attackRadius must be >= player.radius');
+  }
   checkInt('player.attackDurationTicks', cfg.player.attackDurationTicks);
   checkInt('player.attackCooldownTicks', cfg.player.attackCooldownTicks, true);
   checkInt('player.hitInvulnTicks', cfg.player.hitInvulnTicks, true);
@@ -143,6 +149,9 @@ export function validateLevelConfig(cfg: LevelConfig): LevelValidationResult {
   checkInt('timeline.transitionDurationTicks', cfg.timeline.transitionDurationTicks, true);
   checkInt('timeline.countdownTicksPerBeat', cfg.timeline.countdownTicksPerBeat, true);
   checkInt('timeline.anomaliesStartAtTimeline', cfg.timeline.anomaliesStartAtTimeline);
+  if (cfg.timeline.anomaliesStartAtTimeline > cfg.timeline.totalTimelines + 1) {
+    errors.push('timeline.anomaliesStartAtTimeline exceeds totalTimelines + 1');
+  }
   const ticksPerTimeline = Math.round(cfg.timeline.durationSec * cfg.timeline.ticksPerSecond);
   if (ticksPerTimeline < cfg.timeline.ticksPerSecond) {
     errors.push('timeline duration must be at least 1 second');
@@ -163,8 +172,16 @@ export function validateLevelConfig(cfg: LevelConfig): LevelValidationResult {
   if (cfg.timeline.shardsPerTimeline > 20) {
     errors.push('timeline.shardsPerTimeline exceeds feasible cap (20)');
   }
+  const approxSlots = Math.floor((usableW * usableH) / Math.max(1, (cfg.timeline.shardRadius * 4) ** 2));
+  if (cfg.timeline.shardsPerTimeline > approxSlots) {
+    errors.push('arena cannot feasibly hold shardsPerTimeline with safe spacing');
+  }
   if (cfg.arena.theme.clonePalette.length === 0) {
     errors.push('arena.theme.clonePalette must contain at least 1 color');
+  }
+  const t = cfg.arena.theme;
+  if (!t.background.trim() || !t.floor.trim() || !t.wall.trim() || !t.player.trim() || !t.shard.trim()) {
+    errors.push('arena.theme color fields must be non-empty strings');
   }
 
   checkPos('echo.radius', cfg.echo.radius);
@@ -208,8 +225,10 @@ export const BASELINE_LEVEL_ID = 'core-loop-v1';
 export const BASELINE_LEVEL_CONFIG: LevelConfig = Object.freeze({
   id: BASELINE_LEVEL_ID,
   chapterId: BASELINE_CHAPTER_ID,
-  name: 'Core Loop',
+  name: 'Classic',
   subtitle: 'Six timelines. Fight your past.',
+  difficulty: 4,
+  isCampaign: false,
   player: {
     maxHp: GAME_CONFIG.playerMaxHp,
     radius: GAME_CONFIG.playerRadius,
@@ -273,9 +292,9 @@ export const BASELINE_LEVEL_CONFIG: LevelConfig = Object.freeze({
 
 export const BASELINE_CHAPTER_CONFIG: ChapterConfig = Object.freeze({
   id: BASELINE_CHAPTER_ID,
-  name: 'Power & Chaos',
-  description: 'Standard six-timeline paradox arena.',
-  order: 1,
+  name: 'Classic Mode',
+  description: 'Original six-timeline paradox arena.',
+  order: 0,
   levelIds: [BASELINE_LEVEL_ID],
 });
 

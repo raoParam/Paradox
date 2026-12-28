@@ -2,6 +2,13 @@ import './styles.css';
 import { ParadoxEngine } from './game/engine.ts';
 import { LobbyDemoController } from './game/lobbyDemo.ts';
 import { createAppOtaManager } from './game/ota.ts';
+import { getLevelById } from './game/content/campaign.ts';
+import { BASELINE_LEVEL_CONFIG, type LevelConfig } from './game/content/levels.ts';
+import {
+  getLatestUnlockedCampaignLevelId,
+  recordCampaignAttempt,
+  recordCampaignResult,
+} from './game/progression/campaign.ts';
 import {
   loadHudLayouts,
   mirrorProfileHorizontal,
@@ -43,21 +50,35 @@ const syncBodyEffectClasses = (lowEffects: boolean, reducedMotion: boolean) => {
   root.classList.toggle('reduced-motion', reducedMotion);
 };
 
-const engine = new ParadoxEngine(canvas, {
-  onHudUpdate: (snap) => {
-    screens.updateHud(snap);
-    controls.updateCooldowns(snap);
+const initialLevel = getLevelById(getLatestUnlockedCampaignLevelId());
+
+const engine = new ParadoxEngine(
+  canvas,
+  {
+    onHudUpdate: (snap) => {
+      screens.updateHud(snap);
+      controls.updateCooldowns(snap);
+    },
+    onScreenChange: (screen, snap) => {
+      screens.showScreen(screen, snap);
+      controls.setVisible(screen === 'playing');
+      if (screen === 'menu') {
+        if (!document.hidden && !hudEditor?.isOpen()) lobbyDemo.start();
+      } else {
+        lobbyDemo.stop();
+      }
+    },
   },
-  onScreenChange: (screen, snap) => {
-    screens.showScreen(screen, snap);
-    controls.setVisible(screen === 'playing');
-    if (screen === 'menu') {
-      if (!document.hidden && !hudEditor?.isOpen()) lobbyDemo.start();
-    } else {
-      lobbyDemo.stop();
-    }
-  },
-});
+  initialLevel,
+  {
+    onRunStarted: ({ levelId }) => {
+      recordCampaignAttempt(levelId);
+    },
+    onRunEnded: ({ levelId, victory, stats }) => {
+      recordCampaignResult(levelId, stats, victory);
+    },
+  }
+);
 
 const otaManager = createAppOtaManager(
   () => engine.sim.screen,
@@ -105,8 +126,9 @@ hudEditor = createHudEditor(engine.getRenderer(), {
   },
 });
 
-const launchWithTransition = () => {
+const launchLevelWithTransition = (level?: LevelConfig) => {
   if (launchTimer !== null) return;
+  if (level) engine.setLevel(level);
   engine.audio.unlock();
   engine.audio.playGameEnter();
   lobbyDemo.startLaunchZoom();
@@ -123,7 +145,15 @@ const isNativeCapacitor = otaManager.getStatus().isNative;
 const fullscreenSupported = isFullscreenSupported(isNativeCapacitor);
 
 screens = createScreens({
-  onPlay: launchWithTransition,
+  onPlay: () => launchLevelWithTransition(getLevelById(getLatestUnlockedCampaignLevelId())),
+  onStartLevel: (level) => launchLevelWithTransition(level),
+  onStartClassic: () => launchLevelWithTransition(BASELINE_LEVEL_CONFIG),
+  onNextLevel: (nextLevel) => {
+    controls.resetPointers();
+    engine.setLevel(nextLevel);
+    engine.startGame();
+  },
+  getActiveLevel: () => engine.getLevel(),
   onPause: () => engine.pause(),
   onResume: () => {
     controls.resetPointers();
