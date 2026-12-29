@@ -21,7 +21,39 @@ export interface ProgressBackupEnvelope {
 
 export type BackupImportResult =
   | { ok: true; exportedAtIso: string; appVersion: string; save: SaveDataV4 }
-  | { ok: false; reason: 'invalid_json' | 'invalid_format' | 'unsupported_schema' | 'checksum_mismatch' | 'persistence_failed'; message: string };
+  | {
+      ok: false;
+      reason:
+        | 'invalid_json'
+        | 'invalid_format'
+        | 'unsupported_schema'
+        | 'checksum_mismatch'
+        | 'persistence_failed';
+      message: string;
+    };
+
+export type BackupExportResult =
+  | {
+      ok: true;
+      method: 'native_file' | 'clipboard' | 'browser_download';
+      filename: string;
+      detail: string;
+      location?: string;
+    }
+  | {
+      ok: false;
+      message: string;
+      backupJson?: string;
+    };
+
+export interface NativeBackupWriter {
+  saveBackupFile(options: { fileName: string; content: string }): Promise<{
+    fileName: string;
+    location: string;
+    sizeBytes: number;
+    method: string;
+  }>;
+}
 
 /**
  * Deterministic 64-bit hex integrity checksum (dual FNV-1a mix) that works identically
@@ -44,6 +76,25 @@ export function computeBackupChecksum(payload: string): string {
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function isValidSaveStructure(save: Record<string, unknown>): boolean {
+  if (!isPlainObject(save.settings)) return false;
+  if (!Array.isArray(save.highScores)) return false;
+  if (!isPlainObject(save.hudLayouts)) return false;
+  if (!isPlainObject(save.hints)) return false;
+  if (!isPlainObject(save.progression)) return false;
+
+  const prog = save.progression;
+  if (!isPlainObject(prog.profile)) return false;
+  if (!isPlainObject(prog.wallet)) return false;
+  if (!isPlainObject(prog.equippedCosmetics)) return false;
+  if (!Array.isArray(prog.ownedCosmeticIds)) return false;
+  if (!Array.isArray(prog.unlockedLevelIds)) return false;
+  if (!Array.isArray(prog.completedLevelIds)) return false;
+  if (typeof prog.profile.username !== 'string') return false;
+  if (typeof prog.profile.xp !== 'number' || !Number.isFinite(prog.profile.xp)) return false;
+  return true;
 }
 
 /** Exports current unified save data wrapped in a checksummed backup envelope. */
@@ -103,11 +154,11 @@ export function validateProgressBackup(rawJson: string): BackupImportResult {
     };
   }
 
-  if (!isPlainObject(parsed.save) || !isPlainObject(parsed.save.progression)) {
+  if (!isPlainObject(parsed.save) || !isValidSaveStructure(parsed.save)) {
     return {
       ok: false,
       reason: 'invalid_format',
-      message: 'Backup is missing progress data.',
+      message: 'Backup structure is incomplete or corrupted.',
     };
   }
 
@@ -162,11 +213,63 @@ export function importProgressBackup(
   };
 }
 
-/** Triggers a browser/WebView JSON file download for the player's progress backup. */
-export function downloadProgressBackupFile(): { filename: string; json: string } {
-  const json = exportProgressBackup();
+/**
+ * Exports a persistent backup with honest confirmation:
+ * - On native Android with NativeUpdater: writes to persistent Downloads storage and verifies byte count.
+ * - On older native APKs without the bridge: NEVER claims fake <a download> success; falls back to clipboard or returns raw JSON.
+ * - On standard web browsers: initiates a file download.
+ */
+export async function exportProgressBackupConfirmed(options: {
+  isNative: boolean;
+  nativeWriter?: NativeBackupWriter | null;
+  saveOverride?: SaveDataV4;
+}): Promise<BackupExportResult> {
+  const json = exportProgressBackup(options.saveOverride);
   const datePart = new Date().toISOString().slice(0, 10);
   const filename = `paradox-backup-${datePart}.json`;
+
+  if (options.isNative) {
+    if (options.nativeWriter) {
+      try {
+        const res = await options.nativeWriter.saveBackupFile({
+          fileName: filename,
+          content: json,
+        });
+        if (res && res.sizeBytes > 0) {
+          return {
+            ok: true,
+            method: 'native_file',
+            filename: res.fileName || filename,
+            location: res.location,
+            detail: `Saved backup to ${res.location}`,
+          };
+        }
+      } catch {
+        // Fall through to clipboard fallback — never lie about file save success
+      }
+    }
+
+    if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(json);
+        return {
+          ok: true,
+          method: 'clipboard',
+          filename,
+          detail: 'File export unavailable on this app version. Backup copied to clipboard — save it in a note before reinstalling.',
+        };
+      } catch {
+        // Clipboard denied — return JSON explicitly so UI can surface it
+      }
+    }
+
+    return {
+      ok: false,
+      message: 'Could not confirm a saved file on this device. Copy the backup text below before reinstalling.',
+      backupJson: json,
+    };
+  }
+
   if (typeof document !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -177,6 +280,17 @@ export function downloadProgressBackupFile(): { filename: string; json: string }
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return {
+      ok: true,
+      method: 'browser_download',
+      filename,
+      detail: `Download started: ${filename}`,
+    };
   }
-  return { filename, json };
+
+  return {
+    ok: false,
+    message: 'Export is unavailable in this environment.',
+    backupJson: json,
+  };
 }

@@ -19,7 +19,13 @@ import {
 } from './game/content/dailyChallenge.ts';
 import { recordSeasonalEventCompletion } from './game/content/events.ts';
 import type { CursedAbilityId } from './game/content/fracture.ts';
-import { renderOtaUpdateModal } from './ui/otaModal.ts';
+import { renderOtaUpdateModal, renderUnifiedUpdateModal, type UnifiedModalHandle } from './ui/otaModal.ts';
+import {
+  HybridUpdateCoordinator,
+  getNativeUpdaterBridge,
+  type NativeUpdateController,
+} from './game/hybridUpdate.ts';
+import { exportProgressBackupConfirmed } from './game/persistence/backup.ts';
 import {
   loadHudLayouts,
   mirrorProfileHorizontal,
@@ -68,11 +74,64 @@ const syncBodyEffectClasses = (lowEffects: boolean, reducedMotion: boolean) => {
 
 const initialLevel = getLevelById(getLatestUnlockedCampaignLevelId());
 
+let activeUpdateModal: UnifiedModalHandle | null = null;
+let nativeCoordinator: HybridUpdateCoordinator | null = null;
+
+const openNativeUpdateModal = (ctrl: NativeUpdateController) => {
+  if (activeUpdateModal || otaPromptEl) return;
+  const handle = renderUnifiedUpdateModal(root, ctrl.getState(), {
+    onApproveDownload: () => {
+      void ctrl.startDownload();
+    },
+    onCancelDownload: () => {
+      void ctrl.cancel();
+    },
+    onOpenPermissionSettings: () => {
+      void ctrl.openPermissionSettings();
+    },
+    onConfirmInstall: () => {
+      void ctrl.confirmInstall();
+    },
+    onExportBackup: () => {
+      void exportProgressBackupConfirmed({
+        isNative: true,
+        nativeWriter: getNativeUpdaterBridge(),
+      }).then((res) => {
+        if (activeUpdateModal) {
+          activeUpdateModal.updateState({
+            ...ctrl.getState(),
+            errorMessage: res.ok ? res.detail : res.message,
+          });
+        }
+      });
+    },
+    onLater: () => {
+      nativeCoordinator?.dismissCurrent(ctrl.getVersionCode());
+      activeUpdateModal = null;
+      otaPromptEl = null;
+    },
+  });
+  activeUpdateModal = handle;
+  otaPromptEl = handle.element;
+};
+
+const runNativeUpdateCheck = async (manual: boolean) => {
+  if (!nativeCoordinator) return;
+  const outcome = await nativeCoordinator.checkForNativeUpdate({ manual });
+  if (
+    (outcome.status === 'available' || outcome.status === 'signer_migration_required') &&
+    (manual || engine.sim.screen === 'menu')
+  ) {
+    openNativeUpdateModal(outcome.controller);
+  }
+};
+
 const maybeShowOtaPrompt = (status: ReturnType<typeof otaManager.getStatus>) => {
   if (
     status.isNative &&
     engine.sim.screen === 'menu' &&
     !otaPromptEl &&
+    !activeUpdateModal &&
     (status.kind === 'update_available' || status.kind === 'incompatible')
   ) {
     const id = status.availableUpdate?.bundleId ?? status.kind;
@@ -303,6 +362,7 @@ screens = createScreens({
   getOtaStatus: () => otaManager.getStatus(),
   onCheckOtaUpdate: () => {
     otaDismissedBundleId = null;
+    void runNativeUpdateCheck(true);
     void otaManager.checkForUpdate({ manual: true });
   },
   onCustomizeControls: () => {
@@ -466,9 +526,26 @@ if ('serviceWorker' in navigator && import.meta.env.PROD && !isNativeCapacitor) 
 
 engine.start();
 
-// Non-blocking startup health check + background OTA check (native Android only).
+// Non-blocking startup health check + background hybrid (native + OTA) update check.
 // Runs after engine.start() mounts the game loop so broken bundles auto-roll back safely.
 if (isNativeCapacitor) {
+  nativeCoordinator = new HybridUpdateCoordinator({
+    isNative: true,
+    bridge: getNativeUpdaterBridge(),
+    onNativeState: (next) => {
+      if (activeUpdateModal) {
+        activeUpdateModal.updateState(next);
+      }
+    },
+  });
   void otaManager.confirmAppReady();
   otaManager.scheduleStartupCheck(1500);
+  window.setTimeout(() => {
+    void runNativeUpdateCheck(false);
+  }, 1800);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      void nativeCoordinator?.recheckPermissionOnResume();
+    }
+  });
 }

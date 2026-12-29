@@ -33,9 +33,10 @@ import {
 import { getSelectedProfileAvatar } from '../game/content/avatars.ts';
 import { computeRank, loadPlayerProfile } from '../game/progression/profile.ts';
 import {
-  downloadProgressBackupFile,
+  exportProgressBackupConfirmed,
   importProgressBackup,
 } from '../game/persistence/backup.ts';
+import { getNativeUpdaterBridge } from '../game/hybridUpdate.ts';
 
 export interface ScreensActions {
   onPlay: () => void;
@@ -808,16 +809,14 @@ export function createScreens(actions: ScreensActions): ScreensView {
       const backupStatusEl = overlay.querySelector<HTMLElement>('[data-backup-status]');
       const backupFileInput = overlay.querySelector<HTMLInputElement>('[data-backup-file]');
       overlay.querySelector('[data-action="backup-export"]')?.addEventListener('click', () => {
-        try {
-          const { filename } = downloadProgressBackupFile();
+        void exportProgressBackupConfirmed({
+          isNative: otaStatus.isNative,
+          nativeWriter: getNativeUpdaterBridge(),
+        }).then((res) => {
           if (backupStatusEl) {
-            backupStatusEl.textContent = `Saved ${filename}`;
+            backupStatusEl.textContent = res.ok ? res.detail : res.message;
           }
-        } catch {
-          if (backupStatusEl) {
-            backupStatusEl.textContent = 'Could not export backup on this device.';
-          }
-        }
+        });
       });
       overlay.querySelector('[data-action="backup-import"]')?.addEventListener('click', () => {
         backupFileInput?.click();
@@ -831,10 +830,12 @@ export function createScreens(actions: ScreensActions): ScreensView {
           const res = importProgressBackup(text);
           if (backupStatusEl) {
             backupStatusEl.textContent = res.ok
-              ? 'Progress restored! Returning to Lobby updates your profile.'
+              ? 'Progress restored and settings refreshed!'
               : res.message;
           }
           if (res.ok) {
+            saveSettings(res.save.settings);
+            actions.onSettingsChange(res.save.settings);
             actions.onCosmeticsChanged();
           }
         };

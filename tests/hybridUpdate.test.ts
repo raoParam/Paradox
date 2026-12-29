@@ -56,6 +56,12 @@ function makeMockBridge(overrides: Partial<NativeUpdaterBridge> = {}) {
     cancelDownload: vi.fn().mockResolvedValue(undefined),
     installApk: vi.fn().mockResolvedValue(undefined),
     cleanupUpdates: vi.fn().mockResolvedValue(undefined),
+    saveBackupFile: vi.fn().mockResolvedValue({
+      fileName: 'paradox-backup.json',
+      location: 'Downloads/paradox-backup.json',
+      sizeBytes: 1024,
+      method: 'downloads',
+    }),
     addListener: vi.fn().mockImplementation(async (_name, cb) => {
       progressCb = cb;
       return { remove: vi.fn().mockResolvedValue(undefined) };

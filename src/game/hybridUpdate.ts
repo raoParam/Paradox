@@ -54,6 +54,12 @@ export interface NativeUpdaterBridge {
   cancelDownload(): Promise<void>;
   installApk(options: { filePath: string }): Promise<void>;
   cleanupUpdates(): Promise<void>;
+  saveBackupFile(options: { fileName: string; content: string }): Promise<{
+    fileName: string;
+    location: string;
+    sizeBytes: number;
+    method: string;
+  }>;
   addListener(
     eventName: 'downloadProgress',
     listenerFunc: (progress: NativeDownloadProgress) => void
@@ -186,6 +192,10 @@ export class NativeUpdateController {
     return this.state;
   }
 
+  public getVersionCode(): number {
+    return this.manifest.versionCode;
+  }
+
   private emit(patch: Partial<HybridUpdateState>): void {
     this.state = { ...this.state, ...patch };
     this.onStateChange(this.state);
@@ -300,3 +310,125 @@ export class NativeUpdateController {
     }
   }
 }
+
+export interface HybridCoordinatorOptions {
+  isNative: boolean;
+  bridge?: NativeUpdaterBridge | null;
+  fetchFn?: typeof fetch;
+  manifestUrl?: string;
+  onNativeState?: (state: HybridUpdateState, controller: NativeUpdateController) => void;
+}
+
+export type NativeCheckOutcome =
+  | { status: 'not_native' }
+  | { status: 'bridge_unavailable' }
+  | { status: 'none' }
+  | { status: 'offline' }
+  | { status: 'invalid' }
+  | { status: 'dismissed'; versionCode: number }
+  | { status: 'available'; controller: NativeUpdateController; state: HybridUpdateState }
+  | { status: 'signer_migration_required'; controller: NativeUpdateController; state: HybridUpdateState };
+
+/**
+ * Coordinates native APK manifest discovery & in-app update controller lifecycle.
+ * Gracefully degrades to OTA-only on older APKs that do not include NativeUpdaterPlugin.
+ */
+export class HybridUpdateCoordinator {
+  private isNative: boolean;
+  private bridge: NativeUpdaterBridge | null;
+  private fetchFn: typeof fetch;
+  private manifestUrl: string;
+  private onNativeState?: (state: HybridUpdateState, controller: NativeUpdateController) => void;
+  private dismissedVersionCode: number | null = null;
+  private activeController: NativeUpdateController | null = null;
+
+  constructor(options: HybridCoordinatorOptions) {
+    this.isNative = options.isNative;
+    this.bridge = options.bridge ?? null;
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.manifestUrl = options.manifestUrl ?? NATIVE_MANIFEST_URL;
+    this.onNativeState = options.onNativeState;
+  }
+
+  public getActiveController(): NativeUpdateController | null {
+    return this.activeController;
+  }
+
+  public getBridge(): NativeUpdaterBridge | null {
+    return this.bridge;
+  }
+
+  public dismissCurrent(versionCode: number): void {
+    this.dismissedVersionCode = versionCode;
+  }
+
+  public clearDismissal(): void {
+    this.dismissedVersionCode = null;
+  }
+
+  public async checkForNativeUpdate(options: { manual?: boolean } = {}): Promise<NativeCheckOutcome> {
+    if (!this.isNative) return { status: 'not_native' };
+    if (!this.bridge) return { status: 'bridge_unavailable' };
+    if (options.manual) this.dismissedVersionCode = null;
+
+    let appInfo: NativeAppInfo;
+    try {
+      appInfo = await this.bridge.getAppInfo();
+    } catch {
+      // Older APKs without NativeUpdaterPlugin reject with UNIMPLEMENTED / missing plugin error
+      return { status: 'bridge_unavailable' };
+    }
+
+    let rawManifest: unknown;
+    try {
+      const resp = await this.fetchFn(this.manifestUrl, {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      if (!resp.ok) return { status: 'offline' };
+      rawManifest = await resp.json();
+    } catch {
+      return { status: 'offline' };
+    }
+
+    const manifest = validateNativeManifest(rawManifest);
+    if (!manifest) return { status: 'invalid' };
+
+    const decision = evaluateNativeUpdate(
+      manifest,
+      appInfo.versionCode,
+      appInfo.signerSha256
+    );
+    if (decision.status === 'none') return { status: 'none' };
+    if (decision.status === 'invalid') return { status: 'invalid' };
+
+    if (!options.manual && this.dismissedVersionCode === manifest.versionCode) {
+      return { status: 'dismissed', versionCode: manifest.versionCode };
+    }
+
+    const initialPhase: HybridUpdatePhase =
+      decision.status === 'signer_migration_required'
+        ? 'signer_migration_required'
+        : 'available';
+
+    const controller = new NativeUpdateController(
+      this.bridge,
+      manifest,
+      (next) => this.onNativeState?.(next, controller),
+      initialPhase
+    );
+    this.activeController = controller;
+    return {
+      status: decision.status,
+      controller,
+      state: controller.getState(),
+    };
+  }
+
+  public async recheckPermissionOnResume(): Promise<void> {
+    const ctrl = this.activeController;
+    if (!ctrl || ctrl.getState().phase !== 'permission_required') return;
+    await ctrl.recheckPermissionAndInstall();
+  }
+}
+

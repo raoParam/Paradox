@@ -189,6 +189,25 @@ jobs:
             exit 1
           fi
 
+          # Enforce signing certificate consistency and strictly increasing versionCode against prior published release
+          PREV_MANIFEST_URL="https://github.com/${{ github.repository }}/releases/latest/download/native-latest.json"
+          if PREV_JSON=$(curl -fsSL "$PREV_MANIFEST_URL" 2>/dev/null) && echo "$PREV_JSON" | jq -e '.versionCode and .signerSha256' >/dev/null 2>&1; then
+            PREV_CODE=$(echo "$PREV_JSON" | jq -r '.versionCode')
+            PREV_SIGNER=$(echo "$PREV_JSON" | jq -r '.signerSha256' | tr '[:upper:]' '[:lower:]')
+            echo "Previous published release: versionCode=${PREV_CODE}, signerSha256=${PREV_SIGNER}"
+            if [ "$VERSION_CODE" -le "$PREV_CODE" ]; then
+              echo "::error::versionCode (${VERSION_CODE}) must be strictly greater than previously published versionCode (${PREV_CODE})."
+              exit 1
+            fi
+            if [ "$SIGNER_SHA256" != "$PREV_SIGNER" ]; then
+              echo "::error::Signing certificate mismatch! New=${SIGNER_SHA256} vs Previous=${PREV_SIGNER}. Refusing to break in-place updates."
+              exit 1
+            fi
+            echo "Verified: strictly increasing versionCode and identical permanent signing certificate."
+          else
+            echo "No prior native-latest.json found — establishing initial permanent signing baseline."
+          fi
+
           APK_SHA256=$(sha256sum "$APK_NAME" | awk '{print $1}')
           APK_SIZE=$(stat -c%s "$APK_NAME")
           META_NOTES=$(jq -r '.releaseNotes // ""' release-meta.json 2>/dev/null || echo '')
