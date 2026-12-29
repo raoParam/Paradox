@@ -32,11 +32,38 @@ export function isFullscreenActive(): boolean {
   return Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
 }
 
+async function tryLockLandscape(): Promise<void> {
+  try {
+    const orientation = window.screen?.orientation as
+      | (ScreenOrientation & { lock?: (mode: string) => Promise<void> })
+      | undefined;
+    if (typeof orientation?.lock === 'function') {
+      await orientation.lock('landscape');
+    }
+  } catch {
+    // Graceful fallback: browsers/desktops that disallow orientation lock simply keep portrait hint/auto-pause
+  }
+}
+
+function tryUnlockOrientation(): void {
+  try {
+    const orientation = window.screen?.orientation as
+      | (ScreenOrientation & { unlock?: () => void })
+      | undefined;
+    if (typeof orientation?.unlock === 'function') {
+      orientation.unlock();
+    }
+  } catch {
+    // Ignore unsupported unlock
+  }
+}
+
 export async function toggleFullscreen(target?: HTMLElement): Promise<boolean> {
   if (typeof document === 'undefined') return false;
   const doc = document as FullscreenDocument;
   try {
     if (isFullscreenActive()) {
+      tryUnlockOrientation();
       if (typeof doc.exitFullscreen === 'function') {
         await doc.exitFullscreen();
       } else if (typeof doc.webkitExitFullscreen === 'function') {
@@ -47,10 +74,12 @@ export async function toggleFullscreen(target?: HTMLElement): Promise<boolean> {
     const el = (target ?? doc.documentElement) as FullscreenElement;
     if (typeof el.requestFullscreen === 'function') {
       await el.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
+      await tryLockLandscape();
       return true;
     }
     if (typeof el.webkitRequestFullscreen === 'function') {
       await el.webkitRequestFullscreen();
+      await tryLockLandscape();
       return true;
     }
   } catch {

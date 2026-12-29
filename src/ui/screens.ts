@@ -176,6 +176,8 @@ export function createScreens(actions: ScreensActions): ScreensView {
 
   let currentModal: 'main' | 'campaign' | 'store' | 'collection' | 'profile' | 'howto' | 'scores' | 'settings' = 'main';
   let settingsOrigin: 'main' | 'paused' = 'main';
+  let selectedLobbyMode: 'campaign' | 'classic' = 'campaign';
+  let activeSettingsTab: 'audio' | 'graphics' | 'controls' | 'updates' = 'audio';
   let lastSnapshot: HudSnapshot | null = null;
   let lastAnomalyId = '';
   let replayChipEl: HTMLButtonElement | null = null;
@@ -333,6 +335,35 @@ export function createScreens(actions: ScreensActions): ScreensView {
             </div>
 
             <div class="lobby-primary-actions stagger-3">
+              <div class="lobby-mode-switch" role="radiogroup" aria-label="Game Mode">
+                <button
+                  class="lobby-mode-seg${selectedLobbyMode === 'campaign' ? ' active' : ''}"
+                  type="button"
+                  role="radio"
+                  aria-checked="${selectedLobbyMode === 'campaign' ? 'true' : 'false'}"
+                  data-lobby-mode="campaign"
+                >
+                  ${UI_ICONS.echo(14)}
+                  <span class="lms-meta">
+                    <strong>CAMPAIGN</strong>
+                    <small>${clearedTotal}/${totalLevels} CLEARED</small>
+                  </span>
+                </button>
+                <button
+                  class="lobby-mode-seg${selectedLobbyMode === 'classic' ? ' active' : ''}"
+                  type="button"
+                  role="radio"
+                  aria-checked="${selectedLobbyMode === 'classic' ? 'true' : 'false'}"
+                  data-lobby-mode="classic"
+                >
+                  ${UI_ICONS.bolt(14)}
+                  <span class="lms-meta">
+                    <strong>CLASSIC</strong>
+                    <small>6 TIMELINES</small>
+                  </span>
+                </button>
+              </div>
+
               <button class="arcade-play lobby-play-hero" type="button" data-action="play">
                 <span class="arcade-play-glow" aria-hidden="true"></span>
                 <span class="arcade-play-core">
@@ -340,23 +371,6 @@ export function createScreens(actions: ScreensActions): ScreensView {
                   <span>PLAY</span>
                 </span>
               </button>
-
-              <div class="lobby-mode-row">
-                <button class="lobby-mode-btn" type="button" data-action="campaign">
-                  ${UI_ICONS.echo(15)}
-                  <span class="lm-meta">
-                    <strong>CAMPAIGN</strong>
-                    <small>${clearedTotal}/${totalLevels} CLEARED</small>
-                  </span>
-                </button>
-                <button class="lobby-mode-btn classic" type="button" data-action="classic">
-                  ${UI_ICONS.bolt(15)}
-                  <span class="lm-meta">
-                    <strong>CLASSIC</strong>
-                    <small>6 TIMELINES</small>
-                  </span>
-                </button>
-              </div>
             </div>
           </section>
 
@@ -417,7 +431,26 @@ export function createScreens(actions: ScreensActions): ScreensView {
       e.stopPropagation();
       actions.onToggleFullscreen();
     });
-    overlay.querySelector('[data-action="play"]')?.addEventListener('click', actions.onPlay);
+    overlay.querySelectorAll<HTMLButtonElement>('[data-lobby-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.lobbyMode === 'classic' ? 'classic' : 'campaign';
+        if (nextMode === selectedLobbyMode) return;
+        selectedLobbyMode = nextMode;
+        overlay.querySelectorAll<HTMLButtonElement>('[data-lobby-mode]').forEach((b) => {
+          const active = b.dataset.lobbyMode === selectedLobbyMode;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-checked', active ? 'true' : 'false');
+        });
+      });
+    });
+    overlay.querySelector('[data-action="play"]')?.addEventListener('click', () => {
+      if (selectedLobbyMode === 'classic') {
+        actions.onStartClassic();
+      } else {
+        currentModal = 'campaign';
+        swapView(renderCampaignMap);
+      }
+    });
     overlay.querySelector('[data-action="daily-challenge"]')?.addEventListener('click', () => {
       actions.onStartLevel(generateDailyChallenge().levelConfig);
     });
@@ -425,11 +458,6 @@ export function createScreens(actions: ScreensActions): ScreensView {
       const ev = getActiveSeasonalEvents()[0];
       if (ev) actions.onStartLevel(ev.levelConfig);
     });
-    overlay.querySelector('[data-action="campaign"]')?.addEventListener('click', () => {
-      currentModal = 'campaign';
-      swapView(renderCampaignMap);
-    });
-    overlay.querySelector('[data-action="classic"]')?.addEventListener('click', actions.onStartClassic);
     overlay.querySelector('[data-action="store"]')?.addEventListener('click', () => {
       currentModal = 'store';
       swapView(() => renderStore('store'));
@@ -490,7 +518,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
   };
 
   const renderCampaignMap = (selectedLevelId?: string) => {
-    overlay.className = 'overlay modal-mode';
+    overlay.className = 'overlay world-mode';
     replayChipEl = null;
     renderCampaignMapInto(overlay, selectedLevelId, {
       onBack: () => {
@@ -598,64 +626,145 @@ export function createScreens(actions: ScreensActions): ScreensView {
     overlay.className = 'overlay modal-mode';
     replayChipEl = null;
     lobbyFullscreenBtn = null;
+    otaVersionEl = null;
+    otaStateEl = null;
+    otaCheckBtn = null;
     const s = actions.getSettings();
     const otaStatus = actions.getOtaStatus();
     const inGame = settingsOrigin === 'paused' && lastSnapshot !== null;
-    overlay.innerHTML = `
-      <div class="blade panel-enter">
-        <div class="blade-head">
-          <div>
-            <span class="blade-kicker">${inGame ? `PAUSED // T0${lastSnapshot!.timeline}` : 'SYSTEM // PREFS'}</span>
-            <h2>CONFIG</h2>
-          </div>
-          <button class="icon-close" type="button" data-action="back" aria-label="Back">${UI_ICONS.back(18)}</button>
+
+    const sections: Readonly<Array<{ id: 'audio' | 'graphics' | 'controls' | 'updates'; label: string }>> = [
+      { id: 'audio', label: 'AUDIO' },
+      { id: 'graphics', label: 'GRAPHICS' },
+      { id: 'controls', label: 'CONTROLS' },
+      { id: 'updates', label: 'UPDATES' },
+    ];
+
+    let panelHtml = '';
+    if (activeSettingsTab === 'audio') {
+      panelHtml = `
+        <div class="set-panel-head">
+          <h3>AUDIO &amp; HAPTICS</h3>
+          <p>Sound effects, master volume, and touch feedback.</p>
         </div>
         <div class="pref-list">
           <div class="pref-row">
-            <label for="opt-sound">Sound Effects<small>Procedural Web Audio cues</small></label>
+            <label for="opt-sound">Sound Effects<small>In-game cues and impacts</small></label>
             <input id="opt-sound" class="toggle" type="checkbox" ${s.soundEnabled ? 'checked' : ''} />
           </div>
           <div class="pref-row">
-            <label for="opt-vol">Volume<small>${Math.round(s.volume * 100)}%</small></label>
+            <label for="opt-vol">Master Volume<small>${Math.round(s.volume * 100)}%</small></label>
             <input id="opt-vol" type="range" min="0" max="1" step="0.05" value="${s.volume}" />
           </div>
           <div class="pref-row">
-            <label for="opt-vibe">Vibration<small>Mobile haptic pulses</small></label>
+            <label for="opt-vibe">Vibration<small>Subtle haptics on supported devices</small></label>
             <input id="opt-vibe" class="toggle" type="checkbox" ${s.vibrationEnabled ? 'checked' : ''} />
           </div>
+        </div>
+      `;
+    } else if (activeSettingsTab === 'graphics') {
+      panelHtml = `
+        <div class="set-panel-head">
+          <h3>GRAPHICS</h3>
+          <p>Visual clarity, comfort, and device performance.</p>
+        </div>
+        <div class="pref-list">
           <div class="pref-row">
-            <label for="opt-shake">Screen Shake<small>Impact and fracture feedback</small></label>
+            <label for="opt-shake">Screen Shake<small>Impact punch during collisions</small></label>
             <input id="opt-shake" class="toggle" type="checkbox" ${s.screenShake ? 'checked' : ''} />
           </div>
           <div class="pref-row">
-            <label for="opt-reduced">Reduced Motion<small>Minimize flashes &amp; distortion</small></label>
+            <label for="opt-reduced">Reduced Motion<small>Calmer transitions and fewer flashes</small></label>
             <input id="opt-reduced" class="toggle" type="checkbox" ${s.reducedMotion ? 'checked' : ''} />
           </div>
           <div class="pref-row">
-            <label for="opt-lowfx">Low Effects<small>Lighter rendering for older devices</small></label>
+            <label for="opt-lowfx">Low Effects<small>Smoother frame rate on older devices</small></label>
             <input id="opt-lowfx" class="toggle" type="checkbox" ${s.lowEffects ? 'checked' : ''} />
           </div>
+        </div>
+      `;
+    } else if (activeSettingsTab === 'controls') {
+      panelHtml = `
+        <div class="set-panel-head">
+          <h3>CONTROLS</h3>
+          <p>Tune button placement for your hands.</p>
+        </div>
+        <div class="pref-list">
           <div class="pref-row">
-            <label for="opt-left">Left-Handed<small>Swap joystick &amp; buttons</small></label>
+            <label for="opt-left">Left-Handed Layout<small>Swap joystick and action buttons</small></label>
             <input id="opt-left" class="toggle" type="checkbox" ${s.leftHandedControls ? 'checked' : ''} />
           </div>
           <div class="pref-row">
-            <label>Customize Controls<small>Drag, resize &amp; tune opacity per orientation</small></label>
+            <label>Customize Touch Controls<small>Drag, resize, and adjust button opacity</small></label>
             <button class="pref-action-btn" type="button" data-action="customize-controls">
               ${UI_ICONS.sliders(13)}<span>EDIT</span>
             </button>
           </div>
         </div>
-        <div class="ota-strip" data-ota-strip>
+      `;
+    } else {
+      panelHtml = `
+        <div class="set-panel-head">
+          <h3>UPDATES</h3>
+          <p>Current game version and update status.</p>
+        </div>
+        <div class="ota-strip set-ota-card" data-ota-strip>
           <div class="ota-meta">
             <span class="ota-version" data-ota-version></span>
             <span class="ota-state" data-ota-state></span>
           </div>
           ${otaStatus.isNative ? `<button class="ota-check-btn" type="button" data-action="ota-check">CHECK</button>` : ''}
         </div>
-        <button class="blade-cta primary" type="button" data-action="${inGame ? 'resume-from-settings' : 'back'}">${inGame ? 'RESUME' : 'DONE'}</button>
+        <p class="set-updates-note">Updates install cleanly in the background and apply the next time you open the game.</p>
+      `;
+    }
+
+    overlay.innerHTML = `
+      <div class="modal-sheet modal-sheet-wide set-sheet panel-enter">
+        <div class="sheet-head">
+          <div class="cmp-title-wrap">
+            <span class="eyebrow">${inGame ? `PAUSED · T0${lastSnapshot!.timeline}` : 'PREFERENCES'}</span>
+            <h2 class="sheet-title">SETTINGS</h2>
+          </div>
+          <div class="cmp-head-actions">
+            <button class="sheet-close" type="button" data-action="back">${UI_ICONS.back(13)}<span>${inGame ? 'PAUSE MENU' : 'LOBBY'}</span></button>
+          </div>
+        </div>
+
+        <div class="set-body">
+          <nav class="set-rail" role="tablist" aria-label="Settings Sections">
+            ${sections
+              .map(
+                (sec) => `<button
+                  type="button"
+                  role="tab"
+                  aria-selected="${activeSettingsTab === sec.id ? 'true' : 'false'}"
+                  class="set-rail-btn${activeSettingsTab === sec.id ? ' active' : ''}"
+                  data-set-tab="${sec.id}"
+                >${sec.label}</button>`
+              )
+              .join('')}
+          </nav>
+
+          <div class="set-content" role="tabpanel">
+            ${panelHtml}
+          </div>
+        </div>
+
+        <div class="set-footer">
+          <button class="blade-cta primary" type="button" data-action="${inGame ? 'resume-from-settings' : 'back'}">${inGame ? 'RESUME' : 'DONE'}</button>
+        </div>
       </div>
     `;
+
+    overlay.querySelectorAll<HTMLButtonElement>('[data-set-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.setTab as 'audio' | 'graphics' | 'controls' | 'updates';
+        if (!next || next === activeSettingsTab) return;
+        activeSettingsTab = next;
+        renderSettings();
+      });
+    });
 
     overlay.querySelector('[data-action="resume-from-settings"]')?.addEventListener('click', () => {
       settingsOrigin = 'main';
@@ -665,13 +774,15 @@ export function createScreens(actions: ScreensActions): ScreensView {
       actions.onCustomizeControls();
     });
 
-    otaVersionEl = overlay.querySelector<HTMLElement>('[data-ota-version]');
-    otaStateEl = overlay.querySelector<HTMLElement>('[data-ota-state]');
-    otaCheckBtn = overlay.querySelector<HTMLButtonElement>('[data-action="ota-check"]');
-    updateOtaStrip(otaStatus);
-    otaCheckBtn?.addEventListener('click', () => {
-      actions.onCheckOtaUpdate();
-    });
+    if (activeSettingsTab === 'updates') {
+      otaVersionEl = overlay.querySelector<HTMLElement>('[data-ota-version]');
+      otaStateEl = overlay.querySelector<HTMLElement>('[data-ota-state]');
+      otaCheckBtn = overlay.querySelector<HTMLButtonElement>('[data-action="ota-check"]');
+      updateOtaStrip(otaStatus);
+      otaCheckBtn?.addEventListener('click', () => {
+        actions.onCheckOtaUpdate();
+      });
+    }
 
     const commit = (patch: Partial<GameSettings>) => {
       const next = { ...actions.getSettings(), ...patch };
@@ -679,13 +790,13 @@ export function createScreens(actions: ScreensActions): ScreensView {
       actions.onSettingsChange(next);
     };
 
-    const volLabel = overlay.querySelector('label[for="opt-vol"] small')!;
+    const volLabel = overlay.querySelector('label[for="opt-vol"] small');
     overlay.querySelector<HTMLInputElement>('#opt-sound')?.addEventListener('change', (e) => {
       commit({ soundEnabled: (e.target as HTMLInputElement).checked });
     });
     overlay.querySelector<HTMLInputElement>('#opt-vol')?.addEventListener('input', (e) => {
       const val = Number((e.target as HTMLInputElement).value);
-      volLabel.textContent = `${Math.round(val * 100)}%`;
+      if (volLabel) volLabel.textContent = `${Math.round(val * 100)}%`;
       commit({ volume: val });
     });
     overlay.querySelector<HTMLInputElement>('#opt-vibe')?.addEventListener('change', (e) => {
