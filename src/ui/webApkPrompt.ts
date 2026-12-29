@@ -1,13 +1,14 @@
 import { UI_ICONS } from './icons.ts';
 
-export const GITHUB_RELEASES_URL = 'https://github.com/raoParam/Paradox/releases';
+export const DIRECT_APK_DOWNLOAD_URL =
+  'https://github.com/raoParam/Paradox/releases/download/native-v1.1.4-b2/PARADOX-v1.1.4-b2.apk';
 
 export interface WebApkPromptHandle {
   close: () => void;
 }
 
 export function showWebApkPrompt(
-  releasesUrl: string = GITHUB_RELEASES_URL,
+  apkUrl: string = DIRECT_APK_DOWNLOAD_URL,
   onContinue?: () => void
 ): WebApkPromptHandle {
   const existing = document.querySelector('[data-web-apk-prompt]');
@@ -30,9 +31,8 @@ export function showWebApkPrompt(
       <div class="web-apk-actions">
         <a
           class="web-apk-btn primary"
-          href="${releasesUrl}"
-          target="_blank"
-          rel="noopener noreferrer"
+          href="${apkUrl}"
+          download="PARADOX-v1.1.4-b2.apk"
           data-web-apk-download
         >
           ${UI_ICONS.updates(15)}
