@@ -5,6 +5,10 @@ import {
   getChapterForLevel,
   getChapterLevels,
 } from '../game/content/campaign.ts';
+import {
+  getChapterWorldTheme,
+  type ChapterWorldTheme,
+} from '../game/content/chapterThemes.ts';
 import { getFractureMechanicLabels } from '../game/content/fracture.ts';
 import { BASELINE_LEVEL_CONFIG, type LevelConfig } from '../game/content/levels.ts';
 import { loadCampaignSnapshot, type CampaignSnapshot } from '../game/progression/campaign.ts';
@@ -46,49 +50,54 @@ function isChapterUnlocked(chapterIndex: number, snap: CampaignSnapshot): boolea
 interface PositionedNode {
   level: LevelConfig;
   chapterIndex: number;
-  globalIndex: number;
+  chapterId: string;
+  theme: ChapterWorldTheme;
   displayNum: string;
   x: number;
-  y: number;
+  yPct: number; // percentage of stage height so every viewport fits completely with zero clipping
   isBoss: boolean;
 }
 
-interface ChapterGate {
-  chapterIndex: number;
+interface ChapterPortal {
   chapterOrder: number;
   chapterName: string;
   unlocked: boolean;
+  theme: ChapterWorldTheme;
   x: number;
-  y: number;
 }
 
-interface ChapterBanner {
+interface ChapterZone {
+  chapterId: string;
   chapterIndex: number;
   chapterOrder: number;
   chapterName: string;
   unlocked: boolean;
   cleared: number;
   total: number;
-  xStart: number;
-  xEnd: number;
+  theme: ChapterWorldTheme;
+  leftPx: number;
+  widthPx: number;
+  labelLeftPx: number;
 }
 
-const TRACK_HEIGHT = 264;
-const NODE_STEP_X = 114;
-const GATE_GAP_X = 152;
-const START_PAD_X = 108;
-const END_PAD_X = 112;
+const NODE_STEP_X = 112;
+const PORTAL_GAP_X = 172;
+const START_PAD_X = 116;
+const END_PAD_X = 116;
 
-/** Continuous horizontal wave coordinates across all chapters with a transition gate between chapters. */
-function buildJourneyLayout(snap: CampaignSnapshot): {
+// Safe vertical band (28% to 70%) leaves ample room for chapter banners above,
+// boss crowns, stars below, and scrollbar clearance at every landscape resolution (640x360+).
+const WAVE_PCT = [64, 46, 36, 52, 68, 48, 36, 54, 67, 46];
+
+function buildWorldLayout(snap: CampaignSnapshot): {
   nodes: PositionedNode[];
-  gates: ChapterGate[];
-  banners: ChapterBanner[];
+  portals: ChapterPortal[];
+  zones: ChapterZone[];
   totalWidth: number;
 } {
   const nodes: PositionedNode[] = [];
-  const gates: ChapterGate[] = [];
-  const banners: ChapterBanner[] = [];
+  const portals: ChapterPortal[] = [];
+  const zones: ChapterZone[] = [];
 
   let cursorX = START_PAD_X;
   let globalIdx = 0;
@@ -96,36 +105,37 @@ function buildJourneyLayout(snap: CampaignSnapshot): {
   campaignChapters.forEach((chapter, chIdx) => {
     const lvls = getChapterLevels(chapter.id);
     if (lvls.length === 0) return;
+    const theme = getChapterWorldTheme(chapter.id);
+
+    let zoneLeft = chIdx === 0 ? 0 : cursorX - NODE_STEP_X * 0.5;
 
     if (chIdx > 0) {
-      const gateX = cursorX + GATE_GAP_X * 0.5 - NODE_STEP_X * 0.5;
-      gates.push({
-        chapterIndex: chIdx,
+      const portalX = cursorX + (PORTAL_GAP_X - NODE_STEP_X) * 0.5;
+      portals.push({
         chapterOrder: chapter.order,
         chapterName: chapter.name,
         unlocked: isChapterUnlocked(chIdx, snap),
-        x: gateX,
-        y: TRACK_HEIGHT * 0.52,
+        theme,
+        x: portalX,
       });
-      cursorX += GATE_GAP_X;
+      zoneLeft = portalX;
+      cursorX += PORTAL_GAP_X;
     }
 
-    const xStart = cursorX;
-    const wavePattern = [0.58, 0.42, 0.36, 0.50, 0.61, 0.44, 0.35, 0.49, 0.60, 0.43];
-
+    const firstNodeX = cursorX;
     lvls.forEach((lvl, i) => {
       const x = cursorX;
-      const waveRatio = wavePattern[i % wavePattern.length];
-      const y = Math.round(TRACK_HEIGHT * waveRatio);
+      const yPct = WAVE_PCT[i % WAVE_PCT.length];
       const isBoss = Boolean(lvl.fracture?.paradoxBoss);
       const num = String(lvl.order ?? globalIdx + 1).padStart(2, '0');
       nodes.push({
         level: lvl,
         chapterIndex: chIdx,
-        globalIndex: globalIdx,
+        chapterId: chapter.id,
+        theme,
         displayNum: num,
         x,
-        y,
+        yPct,
         isBoss,
       });
       globalIdx += 1;
@@ -134,35 +144,54 @@ function buildJourneyLayout(snap: CampaignSnapshot): {
       }
     });
 
+    const isLastChapter = chIdx === campaignChapters.length - 1;
+    const zoneRight = isLastChapter ? cursorX + END_PAD_X : cursorX + PORTAL_GAP_X * 0.5;
     const cleared = lvls.filter((l) => snap.completedLevelIds.includes(l.id)).length;
-    banners.push({
+
+    zones.push({
+      chapterId: chapter.id,
       chapterIndex: chIdx,
       chapterOrder: chapter.order,
       chapterName: chapter.name,
       unlocked: isChapterUnlocked(chIdx, snap),
       cleared,
       total: lvls.length,
-      xStart: xStart - 34,
-      xEnd: cursorX + 34,
+      theme,
+      leftPx: zoneLeft,
+      widthPx: Math.max(240, zoneRight - zoneLeft),
+      labelLeftPx: firstNodeX - 42,
     });
 
     cursorX += NODE_STEP_X;
   });
 
-  return {
-    nodes,
-    gates,
-    banners,
-    totalWidth: cursorX - NODE_STEP_X + END_PAD_X,
-  };
+  const totalWidth = cursorX - NODE_STEP_X + END_PAD_X;
+  // Clamp last zone width to exact totalWidth
+  if (zones.length > 0) {
+    const last = zones[zones.length - 1];
+    last.widthPx = Math.max(240, totalWidth - last.leftPx);
+  }
+
+  return { nodes, portals, zones, totalWidth };
 }
 
-/** Build a smooth cubic bezier SVG segment between two nodes. */
-function buildBezierSegment(a: { x: number; y: number }, b: { x: number; y: number }): string {
+/** Single smooth cubic-bezier path segment in normalized Y (0..100) viewBox space. */
+function buildWorldPathSegment(a: PositionedNode, b: PositionedNode): string {
   const dx = b.x - a.x;
-  const cx1 = a.x + dx * 0.46;
-  const cx2 = b.x - dx * 0.46;
-  return `M ${a.x} ${a.y} C ${cx1} ${a.y}, ${cx2} ${b.y}, ${b.x} ${b.y}`;
+  const cx1 = a.x + dx * 0.45;
+  const cx2 = b.x - dx * 0.45;
+  return `M ${a.x} ${a.yPct} C ${cx1} ${a.yPct}, ${cx2} ${b.yPct}, ${b.x} ${b.yPct}`;
+}
+
+function renderAmbientParticles(effect: ChapterWorldTheme['ambientEffect']): string {
+  const count = 10;
+  return Array.from({ length: count }, (_, i) => {
+    const left = 6 + ((i * 9.3) % 88);
+    const top = 14 + ((i * 23.7) % 72);
+    const delay = (i * 0.45).toFixed(2);
+    const dur = (3.4 + (i % 4) * 0.9).toFixed(1);
+    return `<span class="cmp-amb cmp-amb-${effect}" style="left:${left.toFixed(1)}%;top:${top.toFixed(1)}%;animation-delay:${delay}s;animation-duration:${dur}s" aria-hidden="true"></span>`;
+  }).join('');
 }
 
 function renderLevelDialog(level: LevelConfig, snap: CampaignSnapshot): string {
@@ -290,9 +319,8 @@ export function renderCampaignMapInto(
   callbacks: CampaignMapCallbacks
 ): void {
   const snap = loadCampaignSnapshot();
-  const layout = buildJourneyLayout(snap);
+  const layout = buildWorldLayout(snap);
 
-  // Focus node to auto-scroll to on open (does not force modal open unless user taps a node)
   const focusNode =
     (initialSelectedId ? layout.nodes.find((n) => n.level.id === initialSelectedId) : null) ??
     layout.nodes.find(
@@ -317,49 +345,70 @@ export function renderCampaignMapInto(
     const maxStars = totalLevels * 3;
     const progressPct = Math.round((clearedTotal / Math.max(1, totalLevels)) * 100);
 
+    // Distinct data-driven biome backdrops per chapter + fog barrier on locked chapters
+    const zonesHtml = layout.zones
+      .map(
+        (z) => `
+          <div
+            class="cmp-world-zone${z.unlocked ? '' : ' is-locked'}"
+            style="left:${z.leftPx}px;width:${z.widthPx}px;background:${z.theme.backdropCss};--zone-accent:${z.theme.accent};--zone-accent-2:${z.theme.accentSecondary};--zone-fog:${z.theme.fogColor}"
+          >
+            <div class="cmp-zone-ambient">${renderAmbientParticles(z.theme.ambientEffect)}</div>
+            <div class="cmp-zone-banner">
+              <span class="cmp-zone-ch">CH ${String(z.chapterOrder).padStart(2, '0')}</span>
+              <strong>${escapeHtml(z.chapterName.toUpperCase())}</strong>
+              <span class="cmp-zone-tag">${escapeHtml(z.theme.tagline)}</span>
+              <span class="cmp-zone-count">${z.unlocked ? `${z.cleared}/${z.total}` : 'SEALED'}</span>
+            </div>
+            ${z.unlocked ? '' : '<div class="cmp-zone-fog" aria-hidden="true"></div>'}
+          </div>
+        `
+      )
+      .join('');
+
+    // Single clean curved path connecting every stage across the entire world
     const pathSegmentsHtml = layout.nodes
       .slice(0, -1)
       .map((node, i) => {
         const next = layout.nodes[i + 1];
         const cleared = snap.completedLevelIds.includes(node.level.id);
         const nextUnlocked = snap.unlockedLevelIds.includes(next.level.id);
-        const isCrossChapter = node.chapterIndex !== next.chapterIndex;
+        const color = cleared
+          ? node.theme.pathDone
+          : nextUnlocked
+            ? next.theme.pathOpen
+            : next.theme.pathLocked;
+        const d = buildWorldPathSegment(node, next);
         const cls = cleared ? 'done' : nextUnlocked ? 'open' : 'locked';
-        const d = buildBezierSegment(node, next);
-        return `
-          <path d="${d}" class="cmp-path-glow ${cls}${isCrossChapter ? ' cross-ch' : ''}" />
-          <path d="${d}" class="cmp-path-line ${cls}${isCrossChapter ? ' cross-ch' : ''}" />
-        `;
+        return `<path d="${d}" class="cmp-world-path ${cls}" style="stroke:${color}" vector-effect="non-scaling-stroke" />`;
       })
       .join('');
 
-    const bannersHtml = layout.banners
+    // Animated dimensional portals between chapters
+    const portalsHtml = layout.portals
       .map(
-        (b) => `
-          <div class="cmp-ch-banner${b.unlocked ? '' : ' locked'}${b.chapterIndex > 0 ? ' ch-fracture' : ''}" style="left:${b.xStart}px;width:${Math.max(180, b.xEnd - b.xStart)}px">
-            <span class="cmp-ch-pill">CHAPTER ${String(b.chapterOrder).padStart(2, '0')}</span>
-            <strong>${escapeHtml(b.chapterName.toUpperCase())}</strong>
-            <span class="cmp-ch-count">${b.unlocked ? `${b.cleared}/${b.total}` : 'LOCKED'}</span>
-          </div>
-        `
-      )
-      .join('');
-
-    const gatesHtml = layout.gates
-      .map(
-        (g) => `
-          <div class="cmp-chapter-gate${g.unlocked ? ' unlocked' : ' locked'}" style="left:${g.x}px;top:0;height:100%" aria-hidden="true">
-            <div class="cmp-gate-line"></div>
-            <div class="cmp-gate-badge">
-              <span class="cmp-gate-ico">${g.unlocked ? '✦' : '🔒'}</span>
-              <span class="cmp-gate-tag">CH ${String(g.chapterOrder).padStart(2, '0')}</span>
-              <strong>${escapeHtml(g.chapterName.toUpperCase())}</strong>
+        (p) => `
+          <div
+            class="cmp-portal${p.unlocked ? ' unlocked' : ' locked'}"
+            style="left:${p.x}px;--portal-a:${p.theme.portalColorA};--portal-b:${p.theme.portalColorB}"
+            aria-hidden="true"
+          >
+            <div class="cmp-portal-pillar"></div>
+            <div class="cmp-portal-ring outer"></div>
+            <div class="cmp-portal-ring inner"></div>
+            <div class="cmp-portal-core">
+              <span>${p.unlocked ? '✦' : '🔒'}</span>
+            </div>
+            <div class="cmp-portal-label">
+              <span>CH ${String(p.chapterOrder).padStart(2, '0')}</span>
+              <strong>${escapeHtml(p.chapterName.toUpperCase())}</strong>
             </div>
           </div>
         `
       )
       .join('');
 
+    // Tactile game nodes using percentage Y so zero clipping at 640x360, 844x390, 932x430, tablet & desktop
     const nodesHtml = layout.nodes
       .map((n) => {
         const unlocked = snap.unlockedLevelIds.includes(n.level.id);
@@ -367,19 +416,18 @@ export function renderCampaignMapInto(
         const isCurrent = unlocked && !completed;
         const rec = snap.levelRecords[n.level.id];
         const stars = rec?.bestStars ?? 0;
-        const chClass = n.chapterIndex > 0 ? ' ch-fracture' : '';
         return `
           <button
             type="button"
-            class="cmp-j-node ${completed ? 'completed' : unlocked ? 'unlocked' : 'locked'}${isCurrent ? ' current' : ''}${n.isBoss ? ' boss' : ''}${chClass}"
-            style="left:${n.x}px;top:${n.y}px;--node-accent:${n.level.arena.theme.player}"
+            class="cmp-w-node ${completed ? 'completed' : unlocked ? 'unlocked' : 'locked'}${isCurrent ? ' current' : ''}${n.isBoss ? ' boss' : ''}"
+            style="left:${n.x}px;top:${n.yPct}%;--node-accent:${n.theme.accent};--node-accent-2:${n.theme.accentSecondary};--node-surface:${n.theme.nodeSurface};--node-border:${n.theme.nodeBorderOpen}"
             data-cmp-node="${escapeHtml(n.level.id)}"
             aria-label="Stage ${n.displayNum} ${escapeHtml(n.level.name)}${completed ? ', cleared' : unlocked ? ', ready' : ', locked'}"
           >
-            ${isCurrent ? '<span class="cmp-node-beacon" aria-hidden="true"></span>' : ''}
+            ${isCurrent ? '<span class="cmp-w-beacon" aria-hidden="true"></span>' : ''}
             ${n.isBoss ? '<span class="cmp-boss-crown" aria-hidden="true">♛</span>' : ''}
-            <span class="cmp-j-num">${n.displayNum}</span>
-            <span class="cmp-j-stars">${completed ? renderStars(stars) : unlocked ? '<span class="cmp-j-ready">PLAY</span>' : '<span class="cmp-j-lock">🔒</span>'}</span>
+            <span class="cmp-w-num">${n.displayNum}</span>
+            <span class="cmp-w-stars">${completed ? renderStars(stars) : unlocked ? '<span class="cmp-w-ready">PLAY</span>' : '<span class="cmp-w-lock">🔒</span>'}</span>
           </button>
         `;
       })
@@ -388,47 +436,45 @@ export function renderCampaignMapInto(
     const modalLevel = modalLevelId ? allLevelsRegistry.tryGet(modalLevelId) ?? null : null;
 
     container.innerHTML = `
-      <div class="modal-sheet modal-sheet-wide cmp-sheet cmp-journey-sheet">
-        <div class="sheet-head">
-          <div class="cmp-title-wrap">
-            <span class="eyebrow">JOURNEY</span>
-            <h2 class="sheet-title">CAMPAIGN</h2>
+      <div class="cmp-world-root panel-enter">
+        <header class="cmp-world-hud">
+          <div class="cmp-world-title">
+            <span class="eyebrow">CAMPAIGN</span>
+            <h2>WORLD MAP</h2>
           </div>
-          <div class="cmp-head-actions">
+          <div class="cmp-world-hud-right">
             <div class="cmp-progress-pill">
               <span class="t-am">★ ${totalStars}/${maxStars}</span>
               <strong>${clearedTotal}/${totalLevels}</strong>
               <div class="cmp-mini-track"><div class="cmp-mini-fill" style="width:${progressPct}%"></div></div>
             </div>
-            <button class="sheet-action-btn" type="button" data-cmp-classic>${UI_ICONS.bolt(13)}<span>CLASSIC</span></button>
             <button class="sheet-close" type="button" data-cmp-back>${UI_ICONS.back(13)}<span>LOBBY</span></button>
           </div>
-        </div>
+        </header>
 
-        <div class="cmp-journey-wrap">
+        <div class="cmp-world-viewport">
           <button type="button" class="cmp-scroll-btn left" data-cmp-scroll="-1" aria-label="Scroll left">‹</button>
-          <div class="cmp-journey-scroller" data-cmp-scroller tabindex="0" aria-label="Campaign Level Path">
-            <div class="cmp-journey-canvas" style="width:${layout.totalWidth}px;height:${TRACK_HEIGHT}px">
-              <div class="cmp-horizon-stars" aria-hidden="true"></div>
-              ${bannersHtml}
-              <svg class="cmp-journey-svg" viewBox="0 0 ${layout.totalWidth} ${TRACK_HEIGHT}" width="${layout.totalWidth}" height="${TRACK_HEIGHT}" aria-hidden="true">
+          <div class="cmp-world-scroller" data-cmp-scroller tabindex="0" aria-label="Campaign World Path">
+            <div class="cmp-world-track" style="width:${layout.totalWidth}px">
+              ${zonesHtml}
+              <svg class="cmp-world-svg" viewBox="0 0 ${layout.totalWidth} 100" preserveAspectRatio="none" aria-hidden="true">
                 ${pathSegmentsHtml}
               </svg>
-              ${gatesHtml}
+              ${portalsHtml}
               ${nodesHtml}
             </div>
           </div>
           <button type="button" class="cmp-scroll-btn right" data-cmp-scroll="1" aria-label="Scroll right">›</button>
         </div>
 
-        <div class="cmp-journey-foot">
-          <span>Scroll right to explore all chapters · Tap any stage to inspect</span>
+        <footer class="cmp-world-foot">
+          <span class="cmp-wf-hint">Swipe or use arrows to explore · Tap any stage</span>
           <div class="cmp-legend">
             <span class="cmp-leg-item"><i class="done"></i>CLEARED</span>
             <span class="cmp-leg-item"><i class="open"></i>READY</span>
             <span class="cmp-leg-item"><i class="locked"></i>LOCKED</span>
           </div>
-        </div>
+        </footer>
 
         ${modalLevel ? renderLevelDialog(modalLevel, snap) : ''}
       </div>
@@ -450,7 +496,6 @@ export function renderCampaignMapInto(
     }
 
     container.querySelector('[data-cmp-back]')?.addEventListener('click', callbacks.onBack);
-    container.querySelector('[data-cmp-classic]')?.addEventListener('click', callbacks.onStartClassic);
 
     container.querySelectorAll<HTMLButtonElement>('[data-cmp-scroll]').forEach((btn) => {
       btn.addEventListener('click', () => {

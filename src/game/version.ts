@@ -1,6 +1,6 @@
 // Fallbacks keep Vitest / non-Vite environments working without needing define globals.
 export const APP_VERSION: string =
-  typeof __PARADOX_APP_VERSION__ !== 'undefined' ? __PARADOX_APP_VERSION__ : '1.1.2';
+  typeof __PARADOX_APP_VERSION__ !== 'undefined' ? __PARADOX_APP_VERSION__ : '1.1.3';
 
 export const WEB_BUILD_ID: string =
   typeof __PARADOX_WEB_BUILD_ID__ !== 'undefined' ? __PARADOX_WEB_BUILD_ID__ : 'bundled';
