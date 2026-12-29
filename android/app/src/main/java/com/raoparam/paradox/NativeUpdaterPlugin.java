@@ -1,5 +1,7 @@
 package com.raoparam.paradox;
 
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -7,6 +9,8 @@ import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
@@ -19,8 +23,10 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -124,6 +130,82 @@ public class NativeUpdaterPlugin extends Plugin {
             call.resolve();
         } catch (Exception e) {
             call.resolve();
+        }
+    }
+
+    @PluginMethod
+    public void saveBackupFile(PluginCall call) {
+        String rawName = call.getString("fileName", "paradox-backup.json");
+        String content = call.getString("content", "");
+        if (content == null || content.isEmpty()) {
+            call.reject("Backup content is empty.", "EMPTY_BACKUP");
+            return;
+        }
+        String safeName = (rawName == null ? "" : rawName).replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (safeName.isEmpty() || safeName.contains("..")) {
+            safeName = "paradox-backup.json";
+        }
+        if (!safeName.toLowerCase(Locale.ROOT).endsWith(".json")) {
+            safeName += ".json";
+        }
+
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+
+        // Prefer public Downloads via MediaStore on Android 10+ so backups survive uninstall
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                ContentResolver resolver = getContext().getContentResolver();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, "application/json");
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri != null) {
+                    try (OutputStream out = resolver.openOutputStream(uri)) {
+                        if (out == null) {
+                            throw new IOException("Could not open Downloads stream.");
+                        }
+                        out.write(bytes);
+                        out.flush();
+                    }
+                    JSObject ret = new JSObject();
+                    ret.put("fileName", safeName);
+                    ret.put("location", "Downloads/" + safeName);
+                    ret.put("uri", uri.toString());
+                    ret.put("sizeBytes", bytes.length);
+                    ret.put("method", "downloads");
+                    call.resolve(ret);
+                    return;
+                }
+            } catch (Exception ignored) {
+                // Fall back to app-specific external Downloads directory
+            }
+        }
+
+        try {
+            File dir = getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null || (!dir.exists() && !dir.mkdirs())) {
+                call.reject("Could not access persistent storage.", "STORAGE_UNAVAILABLE");
+                return;
+            }
+            File outFile = new File(dir, safeName);
+            try (FileOutputStream out = new FileOutputStream(outFile)) {
+                out.write(bytes);
+                out.flush();
+                out.getFD().sync();
+            }
+            if (!outFile.exists() || outFile.length() != bytes.length) {
+                call.reject("Backup write could not be verified.", "WRITE_VERIFY_FAILED");
+                return;
+            }
+            JSObject ret = new JSObject();
+            ret.put("fileName", safeName);
+            ret.put("location", outFile.getAbsolutePath());
+            ret.put("sizeBytes", outFile.length());
+            ret.put("method", "app_downloads");
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Failed to save backup file: " + e.getMessage(), "WRITE_ERROR");
         }
     }
 
