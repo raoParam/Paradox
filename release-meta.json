@@ -1,7 +1,7 @@
 {
-  "version": "1.1.3",
+  "version": "1.1.4",
   "channel": "production",
   "minNativeVersionCode": 1,
-  "releaseNotes": "PARADOX v1.1.3 — Landscape UX & Safe Backup Update: Selectable Campaign/Classic Lobby mode toggle, 4-tab Profile hub, landscape Settings sections, immersive data-driven Campaign World with portals and fog barriers, and save backup Export/Import/Paste for safe app migration.",
+  "releaseNotes": "PARADOX v1.1.4 — Visual Polish & Stability Update: Refreshed sci-fi arcade styling with offline Rajdhani, Inter, and Space Mono fonts, rank insignias, 7-day reward cards, live equipped ship preview in Collection, animated Settings switches, compact full-height Guide, and fixed Store/Collection scroll stability.",
   "githubReleasesUrl": "https://github.com/raoParam/Paradox/releases"
 }

@@ -38,7 +38,85 @@ export const UI_ICONS = {
     svg('<polyline points="4,9 4,4 9,4"/><polyline points="15,4 20,4 20,9"/><polyline points="20,15 20,20 15,20"/><polyline points="9,20 4,20 4,15"/>', size),
   fullscreenExit: (size = 15) =>
     svg('<polyline points="9,4 9,9 4,9"/><polyline points="15,9 20,9"/><line x1="15" y1="4" x2="15" y2="9"/><polyline points="15,20 15,15 20,15"/><polyline points="9,15 4,15"/><line x1="9" y1="20" x2="9" y2="15"/>', size),
+  audio: (size = 15) =>
+    svg('<polygon points="11,5 6,9 2,9 2,15 6,15 11,19" fill="currentColor" opacity="0.2"/><polygon points="11,5 6,9 2,9 2,15 6,15 11,19"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.8 5.2a9 9 0 0 1 0 13.6"/>', size),
+  graphics: (size = 15) =>
+    svg('<polygon points="12,2 22,8.5 22,15.5 12,22 2,15.5 2,8.5"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>', size),
+  controls: (size = 15) =>
+    svg('<rect x="2" y="7" width="20" height="10" rx="3"/><line x1="7" y1="10" x2="7" y2="14"/><line x1="5" y1="12" x2="9" y2="12"/><circle cx="15.5" cy="11" r="1" fill="currentColor" stroke="none"/><circle cx="18" cy="13" r="1" fill="currentColor" stroke="none"/>', size),
+  updates: (size = 15) =>
+    svg('<path d="M12 3v12"/><polyline points="7,10 12,15 17,10"/><path d="M4 19h16"/>', size),
+  compass: (size = 14) =>
+    svg('<circle cx="12" cy="12" r="9"/><polygon points="16,8 13.8,13.8 8,16 10.2,10.2" fill="currentColor" opacity="0.35"/>', size),
+  lock: (size = 13) =>
+    svg('<rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', size),
+  check: (size = 14) =>
+    svg('<polyline points="4,12.5 9.5,18 20,6.5" stroke-width="2.4"/>', size),
+  star: (size = 14) =>
+    svg('<polygon points="12,2 15.1,8.3 22,9.3 17,14.1 18.2,21 12,17.7 5.8,21 7,14.1 2,9.3 8.9,8.3" fill="currentColor" stroke="none"/>', size),
+  flame: (size = 14) =>
+    svg('<path d="M12 2c1 4 6 6.2 6 11a6 6 0 1 1-12 0c0-2.5 1.4-4.5 2.5-5.7 0 2 1.2 3 2 3C10.5 7 11 4.2 12 2z" fill="currentColor" opacity="0.28"/>', size),
+  crown: (size = 14) =>
+    svg('<polygon points="3,18 5,7 10,12 12,5 14,12 19,7 21,18" fill="currentColor" opacity="0.24"/>', size),
 };
+
+export function getRankInsigniaSvg(rankIndex: number, accent: string, size = 34): string {
+  const chevrons = (() => {
+    if (rankIndex <= 1) {
+      return `<polygon points="16,6 25,11 25,21 16,26 7,21 7,11" fill="${accent}1a" stroke="${accent}" stroke-width="1.6"/>
+              <polygon points="16,12 20,16 16,20 12,16" fill="${accent}"/>`;
+    }
+    if (rankIndex === 2) {
+      return `<polygon points="16,4 27,10.5 27,21.5 16,28 5,21.5 5,10.5" fill="${accent}1c" stroke="${accent}" stroke-width="1.6"/>
+              <polyline points="11,17 16,12 21,17" fill="none" stroke="${accent}" stroke-width="2.1"/>
+              <polyline points="11,22 16,17 21,22" fill="none" stroke="${accent}" stroke-width="1.6" opacity="0.7"/>`;
+    }
+    if (rankIndex === 3) {
+      return `<polygon points="16,3 28,10 28,22 16,29 4,22 4,10" fill="${accent}22" stroke="${accent}" stroke-width="1.6"/>
+              <polygon points="16,8 22,16 16,24 10,16" fill="${accent}44" stroke="${accent}" stroke-width="1.4"/>
+              <circle cx="16" cy="16" r="2.6" fill="${accent}"/>`;
+    }
+    if (rankIndex === 4) {
+      return `<polygon points="16,2 29,9.5 29,22.5 16,30 3,22.5 3,9.5" fill="${accent}26" stroke="${accent}" stroke-width="1.6"/>
+              <polyline points="9,15 16,8 23,15" fill="none" stroke="${accent}" stroke-width="2"/>
+              <polyline points="9,21 16,14 23,21" fill="none" stroke="${accent}" stroke-width="2"/>
+              <circle cx="16" cy="23.5" r="2" fill="${accent}"/>`;
+    }
+    if (rankIndex === 5) {
+      return `<polygon points="16,2 29,9 29,23 16,30 3,23 3,9" fill="${accent}28" stroke="${accent}" stroke-width="1.8"/>
+              <polygon points="16,6 19,13 26,13.5 20.6,18 22.4,25 16,21.2 9.6,25 11.4,18 6,13.5 13,13" fill="${accent}55" stroke="${accent}" stroke-width="1.2"/>`;
+    }
+    return `<polygon points="16,2 29,9 29,23 16,30 3,23 3,9" fill="${accent}2e" stroke="${accent}" stroke-width="1.8"/>
+            <polygon points="16,5 25,16 16,27 7,16" fill="${accent}33" stroke="${accent}" stroke-width="1.4"/>
+            <circle cx="16" cy="16" r="4" fill="${accent}"/>
+            <path d="M9,8 L23,24 M23,8 L9,24" stroke="${accent}" stroke-width="1" opacity="0.6"/>`;
+  })();
+  return `<svg class="rank-insignia-svg" width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true">${chevrons}</svg>`;
+}
+
+export function getAchievementIconSvg(id: string, unlocked: boolean, size = 18): string {
+  const cls = unlocked ? 'ach-svg unlocked' : 'ach-svg locked';
+  switch (id) {
+    case 'ach-first-clear':
+      return svg('<polygon points="12,3 21,12 12,21 3,12"/><polygon points="12,8 16,12 12,16 8,12" fill="currentColor" stroke="none"/>', size, cls);
+    case 'ach-three-star':
+      return svg('<polygon points="12,2 15.1,8.3 22,9.3 17,14.1 18.2,21 12,17.7 5.8,21 7,14.1 2,9.3 8.9,8.3" fill="currentColor" opacity="0.28"/><polygon points="12,2 15.1,8.3 22,9.3 17,14.1 18.2,21 12,17.7 5.8,21 7,14.1 2,9.3 8.9,8.3"/>', size, cls);
+    case 'ach-classic-win':
+      return svg('<path d="M6 4h12v5a6 6 0 0 1-12 0z"/><path d="M6 6H3v2a3 3 0 0 0 3 3"/><path d="M18 6h3v2a3 3 0 0 1-3 3"/><line x1="12" y1="15" x2="12" y2="19"/><line x1="8" y1="20" x2="16" y2="20"/>', size, cls);
+    case 'ach-shards-50':
+      return svg('<polygon points="12,2 19,10 12,22 5,10" fill="currentColor" opacity="0.25"/><polygon points="12,2 19,10 12,22 5,10"/><line x1="5" y1="10" x2="19" y2="10"/>', size, cls);
+    case 'ach-stuns-20':
+      return svg('<polygon points="13,2 4,14 11,14 10,22 20,10 13,10" fill="currentColor" opacity="0.25"/><polygon points="13,2 4,14 11,14 10,22 20,10 13,10"/>', size, cls);
+    case 'ach-near-miss-15':
+      return svg('<path d="M4 18 L12 6 L20 18"/><circle cx="12" cy="15" r="2.2" fill="currentColor" stroke="none"/>', size, cls);
+    case 'ach-streak-7':
+      return svg('<path d="M12 2c1 4 6 6.2 6 11a6 6 0 1 1-12 0c0-2.5 1.4-4.5 2.5-5.7 0 2 1.2 3 2 3C10.5 7 11 4.2 12 2z" fill="currentColor" opacity="0.25"/><path d="M12 2c1 4 6 6.2 6 11a6 6 0 1 1-12 0c0-2.5 1.4-4.5 2.5-5.7 0 2 1.2 3 2 3C10.5 7 11 4.2 12 2z"/>', size, cls);
+    case 'ach-chapter-1':
+      return svg('<polygon points="3,18 5,7 10,12 12,5 14,12 19,7 21,18" fill="currentColor" opacity="0.28"/><polygon points="3,18 5,7 10,12 12,5 14,12 19,7 21,18"/>', size, cls);
+    default:
+      return svg('<circle cx="12" cy="12" r="8"/><polyline points="8.5,12.5 11,15 16,9.5"/>', size, cls);
+  }
+}
 
 export const ABILITY_ICONS: Record<AbilityId, (size?: number) => string> = {
   rewind: (size = 24) =>
