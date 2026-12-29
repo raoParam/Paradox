@@ -1,7 +1,7 @@
 {
-  "version": "1.1.2",
+  "version": "1.1.3",
   "channel": "production",
   "minNativeVersionCode": 1,
-  "releaseNotes": "PARADOX v1.1.2 — UI Polish: Crisp framed Store previews, compact Collection Loadout Vault sidebar, player-first Guide handbook, continuous horizontally scrollable Campaign journey with chapter transition gate and level detail dialog, and subtle lobby signature.",
+  "releaseNotes": "PARADOX v1.1.3 — Landscape UX & Safe Backup Update: Selectable Campaign/Classic Lobby mode toggle, 4-tab Profile hub, landscape Settings sections, immersive data-driven Campaign World with portals and fog barriers, and save backup Export/Import/Paste for safe app migration.",
   "githubReleasesUrl": "https://github.com/raoParam/Paradox/releases"
 }
