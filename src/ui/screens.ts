@@ -240,7 +240,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
     if (lobbyFullscreenBtn) {
       lobbyFullscreenBtn.setAttribute('aria-label', label);
       lobbyFullscreenBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      lobbyFullscreenBtn.innerHTML = icon;
+      lobbyFullscreenBtn.innerHTML = `${icon}<span>${active ? 'EXIT FULL' : 'FULLSCREEN'}</span>`;
     }
   };
 
@@ -329,8 +329,12 @@ export function createScreens(actions: ScreensActions): ScreensView {
             <button class="replay-toggle hidden" type="button" data-action="toggle-demo" aria-label="Switch background replay"></button>
             ${
               actions.isFullscreenSupported
-                ? `<button class="fullscreen-btn" type="button" data-action="fullscreen" aria-label="Enter Fullscreen">${
-                    actions.isFullscreenActive() ? UI_ICONS.fullscreenExit(15) : UI_ICONS.fullscreenEnter(15)
+                ? `<button class="fullscreen-btn" type="button" data-action="fullscreen" aria-label="${
+                    actions.isFullscreenActive() ? 'Exit Fullscreen' : 'Enter Fullscreen'
+                  }">${
+                    actions.isFullscreenActive()
+                      ? `${UI_ICONS.fullscreenExit(15)}<span>EXIT FULL</span>`
+                      : `${UI_ICONS.fullscreenEnter(15)}<span>FULLSCREEN</span>`
                   }</button>`
                 : ''
             }

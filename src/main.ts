@@ -50,6 +50,7 @@ import {
 } from './ui/fullscreen.ts';
 import { createHudEditor } from './ui/hudEditor.ts';
 import { createScreens } from './ui/screens.ts';
+import { showWebApkPrompt } from './ui/webApkPrompt.ts';
 
 const app = document.getElementById('app');
 if (!app) {
@@ -557,4 +558,6 @@ if (isNativeCapacitor) {
       void nativeCoordinator?.recheckPermissionOnResume();
     }
   });
+} else {
+  showWebApkPrompt();
 }
