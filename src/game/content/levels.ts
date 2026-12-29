@@ -2,10 +2,17 @@ import { abilityRegistry } from '../abilities.ts';
 import { anomalyRegistry } from '../anomalies.ts';
 import { cursedAbilityRegistry, type FractureConfig } from './fracture.ts';
 import {
+  getEffectivePlayArea,
+  resolveArenaGeometry,
+  type ArenaShape,
+  type HexOrientation,
+} from '../arena.ts';
+import {
   CLONE_PALETTE,
   GAME_CONFIG,
   type AbilityId,
   type AnomalyId,
+  type Vec2,
 } from '../types.ts';
 import { createRegistry } from './registry.ts';
 
@@ -16,6 +23,12 @@ export interface ArenaThemeConfig {
   readonly player: string;
   readonly shard: string;
   readonly clonePalette: readonly string[];
+}
+
+export function formatCampaignArenaLabel(chapterOrder: number, episodeOrder: number): string {
+  const ch = String(Math.max(1, Math.floor(chapterOrder))).padStart(2, '0');
+  const ep = String(Math.max(1, Math.floor(episodeOrder))).padStart(2, '0');
+  return `CH ${ch} · EP ${ep}`;
 }
 
 export interface LevelConfig {
@@ -52,9 +65,14 @@ export interface LevelConfig {
     readonly anomaliesStartAtTimeline: number;
   };
   readonly arena: {
+    readonly shape?: ArenaShape;
     readonly width: number;
     readonly height: number;
     readonly margin: number;
+    readonly radius?: number;
+    readonly hexOrientation?: HexOrientation;
+    readonly spawnHint?: Vec2;
+    readonly displayLabel?: string;
     readonly theme: ArenaThemeConfig;
   };
   readonly echo: {
@@ -162,8 +180,25 @@ export function validateLevelConfig(cfg: LevelConfig): LevelValidationResult {
   checkPos('arena.width', cfg.arena.width);
   checkPos('arena.height', cfg.arena.height);
   checkPos('arena.margin', cfg.arena.margin, true);
-  const usableW = cfg.arena.width - cfg.arena.margin * 2;
-  const usableH = cfg.arena.height - cfg.arena.margin * 2;
+  if (
+    cfg.arena.shape !== undefined &&
+    !['square', 'rect', 'circle', 'hex'].includes(cfg.arena.shape)
+  ) {
+    errors.push(`arena.shape is invalid (got "${String(cfg.arena.shape)}")`);
+  }
+  if (
+    cfg.arena.hexOrientation !== undefined &&
+    cfg.arena.hexOrientation !== 'pointy' &&
+    cfg.arena.hexOrientation !== 'flat'
+  ) {
+    errors.push(`arena.hexOrientation must be "pointy" or "flat" (got "${String(cfg.arena.hexOrientation)}")`);
+  }
+  if (cfg.arena.radius !== undefined) {
+    checkPos('arena.radius', cfg.arena.radius);
+  }
+  const arenaGeom = resolveArenaGeometry(cfg.arena, 0);
+  const usableW = arenaGeom.halfW * 2;
+  const usableH = arenaGeom.halfH * 2;
   if (usableW < cfg.player.radius * 8 || usableH < cfg.player.radius * 8) {
     errors.push('arena usable area is too small for player radius');
   }
@@ -174,7 +209,8 @@ export function validateLevelConfig(cfg: LevelConfig): LevelValidationResult {
   if (cfg.timeline.shardsPerTimeline > 20) {
     errors.push('timeline.shardsPerTimeline exceeds feasible cap (20)');
   }
-  const approxSlots = Math.floor((usableW * usableH) / Math.max(1, (cfg.timeline.shardRadius * 4) ** 2));
+  const effArea = getEffectivePlayArea(arenaGeom);
+  const approxSlots = Math.floor(effArea / Math.max(1, (cfg.timeline.shardRadius * 4) ** 2));
   if (cfg.timeline.shardsPerTimeline > approxSlots) {
     errors.push('arena cannot feasibly hold shardsPerTimeline with safe spacing');
   }

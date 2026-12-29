@@ -4,6 +4,10 @@ import {
   pickRandomAbilityCards,
 } from './abilities.ts';
 import { getAnomalyDefinition, pickAnomalyForLevel, type AnomalyDefinition } from './anomalies.ts';
+import {
+  resolveArenaGeometry,
+  type ArenaGeometry,
+} from './arena.ts';
 import { SoundEngine } from './audio.ts';
 import {
   beamHitsCircle,
@@ -13,15 +17,19 @@ import {
   distance,
   generateReachableShardPositions,
   normalizeVector,
+  resolveArenaMovement,
   ringHitsCircle,
   type ArenaBounds,
 } from './collision.ts';
+import { getChapterForLevel } from './content/campaign.ts';
 import {
   BASELINE_LEVEL_CONFIG,
+  formatCampaignArenaLabel,
   levelRegistry,
   validateLevelConfig,
   type LevelConfig,
 } from './content/levels.ts';
+import { resolveSafeSpawn } from './spawn.ts';
 import {
   cursedAbilityRegistry,
   type CursedAbilityDef,
@@ -186,17 +194,39 @@ export class ParadoxSimulation {
 
   public get arenaBounds(): ArenaBounds {
     return {
+      shape: this.level.arena.shape ?? 'rect',
       width: this.level.arena.width,
       height: this.level.arena.height,
       margin: this.level.arena.margin,
+      radius: this.level.arena.radius,
+      hexOrientation: this.level.arena.hexOrientation,
+      spawnHint: this.level.arena.spawnHint,
+      displayLabel: this.level.arena.displayLabel,
     };
   }
 
+  public getArenaGeometry(extraInset = this.currentArenaInset): ArenaGeometry {
+    return resolveArenaGeometry(this.arenaBounds, extraInset);
+  }
+
+  public getArenaLabel(): string {
+    if (this.level.arena.displayLabel) return this.level.arena.displayLabel;
+    if (this.level.isCampaign && typeof this.level.order === 'number') {
+      const ch = getChapterForLevel(this.level.id);
+      const chOrder = ch?.order ?? 1;
+      return formatCampaignArenaLabel(chOrder, this.level.order);
+    }
+    return '';
+  }
+
   private getSpawnPoint(): Vec2 {
-    return {
-      x: this.level.arena.width / 2,
-      y: this.level.arena.height / 2,
-    };
+    return resolveSafeSpawn({
+      geom: this.getArenaGeometry(0),
+      entityRadius: this.level.player.radius,
+      preferred: this.level.arena.spawnHint,
+      obstacles: this.level.fracture?.obstacles,
+      seed: this.runSeed,
+    });
   }
 
   private createFreshPlayer(): PlayerEntity {
@@ -476,14 +506,16 @@ export class ParadoxSimulation {
     }
 
     // Guarantee reachable shard placement even under Shrinking Arena, Black Hole, or Obstacles!
+    const maxShrinkInset = this.hasAnomaly('shrinking_arena')
+      ? (this.activeAnomaly?.shrinkMaxInset ?? this.secondaryAnomaly?.shrinkMaxInset ?? 108)
+      : 0;
     const shardOptions = {
-      extraInset: this.hasAnomaly('shrinking_arena')
-        ? (this.activeAnomaly?.shrinkMaxInset ?? this.secondaryAnomaly?.shrinkMaxInset ?? 108)
-        : 0,
+      extraInset: maxShrinkInset,
       avoidCenterRadius: this.hasAnomaly('black_hole')
         ? (this.activeAnomaly?.blackHoleAvoidCenterRadius ?? this.secondaryAnomaly?.blackHoleAvoidCenterRadius ?? 145)
         : 0,
       bounds: this.arenaBounds,
+      geometry: this.getArenaGeometry(maxShrinkInset),
       obstacles: this.level.fracture?.obstacles,
     };
     const shardPositions = generateReachableShardPositions(
@@ -776,15 +808,22 @@ export class ParadoxSimulation {
       }
     }
 
-    const clamped = clampToArena(
-      p.x + (p.vx + pullVx) * dt,
-      p.y + (p.vy + pullVy) * dt,
+    const resolved = resolveArenaMovement(
+      p.x,
+      p.y,
+      (p.vx + pullVx) * dt,
+      (p.vy + pullVy) * dt,
+      p.vx,
+      p.vy,
       p.radius,
-      this.currentArenaInset,
-      this.arenaBounds
+      this.getArenaGeometry(this.currentArenaInset)
     );
-    p.x = clamped.x;
-    p.y = clamped.y;
+    p.x = resolved.x;
+    p.y = resolved.y;
+    if (resolved.collided && this.hasAnomaly('frozen_ground')) {
+      p.vx = resolved.vx;
+      p.vy = resolved.vy;
+    }
 
     this.playerTrail.push({ x: p.x, y: p.y });
     if (this.playerTrail.length > this.level.echo.trailLength) {
@@ -2186,6 +2225,7 @@ export class ParadoxEngine {
         countdownValue: this.sim.getCountdownValue(),
         activeAnomaly: this.sim.activeAnomaly,
         arenaInset: this.sim.currentArenaInset,
+        arenaLabel: this.sim.getArenaLabel(),
         timeFrozen: this.sim.timeFreezeTicks > 0,
         shakeX: this.sim.shakeX,
         shakeY: this.sim.shakeY,

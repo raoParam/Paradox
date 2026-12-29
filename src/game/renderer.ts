@@ -1,4 +1,5 @@
 import type { AnomalyDefinition } from './anomalies.ts';
+import { getArenaVertices, resolveArenaGeometry, type ArenaGeometry } from './arena.ts';
 import type { CosmeticItemDef, ShipShapeMeta } from './content/cosmetics.ts';
 import { BASELINE_LEVEL_CONFIG, type ArenaThemeConfig, type LevelConfig } from './content/levels.ts';
 import type { EchoFusionTelegraph, ParadoxBossEntity } from './fractureRuntime.ts';
@@ -111,6 +112,47 @@ export function drawShipGeometry(
   ctx.fill();
 }
 
+export interface ArenaFrame {
+  originX: number;
+  originY: number;
+  drawSize: number;
+  drawW: number;
+  drawH: number;
+  scale: number;
+}
+
+export function worldToScreen(wx: number, wy: number, frame: ArenaFrame): Vec2 {
+  return {
+    x: frame.originX + wx * frame.scale,
+    y: frame.originY + wy * frame.scale,
+  };
+}
+
+export function screenToWorld(sx: number, sy: number, frame: ArenaFrame): Vec2 {
+  const inv = frame.scale > 1e-6 ? 1 / frame.scale : 1;
+  return {
+    x: (sx - frame.originX) * inv,
+    y: (sy - frame.originY) * inv,
+  };
+}
+
+/** Traces a single closed subpath for square, rect, circle, or hex arena geometry. */
+export function traceArenaSubpath(ctx: CanvasRenderingContext2D, geom: ArenaGeometry): void {
+  if (geom.shape === 'circle') {
+    ctx.moveTo(geom.cx + geom.radius, geom.cy);
+    ctx.arc(geom.cx, geom.cy, geom.radius, 0, Math.PI * 2);
+    ctx.closePath();
+    return;
+  }
+  const verts = getArenaVertices(geom);
+  if (verts.length === 0) return;
+  ctx.moveTo(verts[0].x, verts[0].y);
+  for (let i = 1; i < verts.length; i++) {
+    ctx.lineTo(verts[i].x, verts[i].y);
+  }
+  ctx.closePath();
+}
+
 export interface RenderState {
   player: PlayerEntity;
   playerTrail: readonly Vec2[];
@@ -131,6 +173,7 @@ export interface RenderState {
   countdownValue: number;
   activeAnomaly: AnomalyDefinition | null;
   arenaInset: number;
+  arenaLabel?: string;
   timeFrozen: boolean;
   shakeX: number;
   shakeY: number;
@@ -231,7 +274,7 @@ export class ArenaRenderer {
     this.level = level;
   }
 
-  public computeArenaFrame(isMenuBackdrop = false): { originX: number; originY: number; drawSize: number; scale: number } {
+  public computeArenaFrame(isMenuBackdrop = false): ArenaFrame {
     const isPortrait = this.height > this.width * 1.08;
     const topReserve = isMenuBackdrop ? 12 : isPortrait ? (this.height < 620 ? 74 : 84) : this.height < 480 ? 58 : 68;
     const bottomReserve = isMenuBackdrop ? 12 : isPortrait ? (this.height < 620 ? 128 : 152) : this.height < 480 ? 10 : 16;
@@ -249,7 +292,7 @@ export class ArenaRenderer {
     const drawSize = Math.max(drawW, drawH);
     const originX = (this.width - drawW) / 2;
     const originY = topReserve + (availH - drawH) / 2;
-    return { originX, originY, drawSize, scale };
+    return { originX, originY, drawSize, drawW, drawH, scale };
   }
 
   public render(state: RenderState): void {
@@ -296,14 +339,16 @@ export class ArenaRenderer {
       this.drawDarknessMask(ctx, state);
     }
 
-    // Subtle icy blue Time Freeze overlay
+    // Subtle icy blue Time Freeze overlay clipped to active arena shape
     if (state.timeFrozen && !state.isMenuBackdrop) {
-      const m = this.level.arena.margin;
+      const geom = resolveArenaGeometry(this.level.arena, 0);
+      ctx.beginPath();
+      traceArenaSubpath(ctx, geom);
       ctx.fillStyle = 'rgba(103, 232, 249, 0.08)';
-      ctx.fillRect(m, m, this.level.arena.width - m * 2, this.level.arena.height - m * 2);
+      ctx.fill();
       ctx.strokeStyle = 'rgba(103, 232, 249, 0.65)';
       ctx.lineWidth = 3;
-      ctx.strokeRect(m, m, this.level.arena.width - m * 2, this.level.arena.height - m * 2);
+      ctx.stroke();
     }
 
     this.drawFloatingTexts(ctx, state.floatingTexts);
@@ -349,15 +394,22 @@ export class ArenaRenderer {
 
   private drawArena(ctx: CanvasRenderingContext2D, state: RenderState): void {
     const theme = this.getEffectiveTheme();
+    const geom = resolveArenaGeometry(this.level.arena, 0);
     const m = this.level.arena.margin;
     const w = this.level.arena.width - m * 2;
     const h = this.level.arena.height - m * 2;
-    const cx = this.level.arena.width / 2;
-    const cy = this.level.arena.height / 2;
+    const cx = geom.cx;
+    const cy = geom.cy;
+
+    // Clipped interior floor, vignette, and grid
+    ctx.save();
+    ctx.beginPath();
+    traceArenaSubpath(ctx, geom);
+    ctx.clip();
 
     ctx.fillStyle =
       state.activeAnomaly?.id === 'frozen_ground' ? '#071019' : theme.floor;
-    ctx.fillRect(m, m, w, h);
+    ctx.fillRect(0, 0, this.level.arena.width, this.level.arena.height);
 
     const vig = ctx.createRadialGradient(cx, cy, 40, cx, cy, Math.max(w, h) * 0.62);
     vig.addColorStop(
@@ -368,9 +420,9 @@ export class ArenaRenderer {
     );
     vig.addColorStop(1, 'rgba(5, 7, 10, 0.68)');
     ctx.fillStyle = vig;
-    ctx.fillRect(m, m, w, h);
+    ctx.fillRect(0, 0, this.level.arena.width, this.level.arena.height);
 
-    // Subtle crisp grid
+    // Subtle crisp grid clipped to arena contour
     ctx.beginPath();
     ctx.strokeStyle =
       state.activeAnomaly?.id === 'frozen_ground'
@@ -378,12 +430,12 @@ export class ArenaRenderer {
         : theme.gridColor ?? COLORS.gridMinor;
     ctx.lineWidth = 1;
     for (let x = m + 50; x < m + w; x += 50) {
-      ctx.moveTo(x, m);
-      ctx.lineTo(x, m + h);
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, this.level.arena.height);
     }
     for (let y = m + 50; y < m + h; y += 50) {
-      ctx.moveTo(m, y);
-      ctx.lineTo(m + w, y);
+      ctx.moveTo(0, y);
+      ctx.lineTo(this.level.arena.width, y);
     }
     ctx.stroke();
 
@@ -391,16 +443,16 @@ export class ArenaRenderer {
     ctx.strokeStyle = COLORS.gridMajor;
     ctx.lineWidth = 1;
     for (let x = m + 100; x < m + w; x += 100) {
-      ctx.moveTo(x, m);
-      ctx.lineTo(x, m + h);
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, this.level.arena.height);
     }
     for (let y = m + 100; y < m + h; y += 100) {
-      ctx.moveTo(m, y);
-      ctx.lineTo(m + w, y);
+      ctx.moveTo(0, y);
+      ctx.lineTo(this.level.arena.width, y);
     }
     ctx.stroke();
 
-    // Center timeline clock ring
+    // Center timeline clock ring & data-driven CH 01 · EP 01 campaign floor label
     const progress = Math.max(
       0,
       Math.min(1, state.timeRemainingSec / this.level.timeline.durationSec)
@@ -431,16 +483,27 @@ export class ArenaRenderer {
       ctx.font = '700 68px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(state.timeline).padStart(2, '0'), 0, 4);
+      ctx.fillText(String(state.timeline).padStart(2, '0'), 0, state.arenaLabel ? -4 : 4);
+
+      if (state.arenaLabel) {
+        ctx.fillStyle = hexToRgba(theme.player, 0.34);
+        ctx.font = '700 13px "Space Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(state.arenaLabel, 0, 44);
+      }
     }
     ctx.restore();
+    ctx.restore(); // end arena clip
 
-    // Outer boundary
+    // Outer boundary following active arena shape
+    ctx.beginPath();
+    traceArenaSubpath(ctx, geom);
     ctx.strokeStyle = theme.wall;
     ctx.lineWidth = 2;
-    ctx.strokeRect(m, m, w, h);
+    ctx.stroke();
 
-    // Corner brackets
+    // Shape-specific accent markers
     const bLen = 30;
     const isLate = state.timeline >= Math.max(2, this.level.timeline.totalTimelines - 1);
     const accent = state.activeAnomaly?.accent ?? (isLate && this.level.timeline.totalTimelines >= 5 ? '#ff2e55' : theme.player);
@@ -448,10 +511,38 @@ export class ArenaRenderer {
     ctx.globalAlpha = 0.78;
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(m, m + bLen); ctx.lineTo(m, m); ctx.lineTo(m + bLen, m);
-    ctx.moveTo(m + w - bLen, m); ctx.lineTo(m + w, m); ctx.lineTo(m + w, m + bLen);
-    ctx.moveTo(m + w, m + h - bLen); ctx.lineTo(m + w, m + h); ctx.lineTo(m + w - bLen, m + h);
-    ctx.moveTo(m + bLen, m + h); ctx.lineTo(m, m + h); ctx.lineTo(m, m + h - bLen);
+    if (geom.shape === 'circle') {
+      for (let i = 0; i < 4; i++) {
+        const mid = (Math.PI / 2) * i + Math.PI / 4;
+        ctx.moveTo(
+          cx + Math.cos(mid - 0.12) * geom.radius,
+          cy + Math.sin(mid - 0.12) * geom.radius
+        );
+        ctx.arc(cx, cy, geom.radius, mid - 0.12, mid + 0.12);
+      }
+    } else if (geom.shape === 'hex') {
+      const verts = getArenaVertices(geom);
+      for (let i = 0; i < verts.length; i++) {
+        const prev = verts[(i + verts.length - 1) % verts.length];
+        const curr = verts[i];
+        const next = verts[(i + 1) % verts.length];
+        const d1 = Math.hypot(prev.x - curr.x, prev.y - curr.y) || 1;
+        const d2 = Math.hypot(next.x - curr.x, next.y - curr.y) || 1;
+        const len = Math.min(24, d1 * 0.25, d2 * 0.25);
+        ctx.moveTo(curr.x + ((prev.x - curr.x) / d1) * len, curr.y + ((prev.y - curr.y) / d1) * len);
+        ctx.lineTo(curr.x, curr.y);
+        ctx.lineTo(curr.x + ((next.x - curr.x) / d2) * len, curr.y + ((next.y - curr.y) / d2) * len);
+      }
+    } else {
+      const minX = cx - geom.halfW;
+      const maxX = cx + geom.halfW;
+      const minY = cy - geom.halfH;
+      const maxY = cy + geom.halfH;
+      ctx.moveTo(minX, minY + bLen); ctx.lineTo(minX, minY); ctx.lineTo(minX + bLen, minY);
+      ctx.moveTo(maxX - bLen, minY); ctx.lineTo(maxX, minY); ctx.lineTo(maxX, minY + bLen);
+      ctx.moveTo(maxX, maxY - bLen); ctx.lineTo(maxX, maxY); ctx.lineTo(maxX - bLen, maxY);
+      ctx.moveTo(minX + bLen, maxY); ctx.lineTo(minX, maxY); ctx.lineTo(minX, maxY - bLen);
+    }
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
@@ -495,43 +586,34 @@ export class ArenaRenderer {
     }
 
     if (anomaly.id === 'shrinking_arena') {
-      const m = this.level.arena.margin;
       const maxInset = anomaly.shrinkMaxInset ?? 108;
       const inset = state.arenaInset;
+      const outerGeom = resolveArenaGeometry(this.level.arena, 0);
+      const innerGeom = resolveArenaGeometry(this.level.arena, inset);
+      const finalGeom = resolveArenaGeometry(this.level.arena, maxInset);
 
-      // Danger zone shade outside current shrinking wall
+      // Danger zone shade outside current shrinking wall (works for every convex shape)
+      ctx.beginPath();
+      traceArenaSubpath(ctx, outerGeom);
+      traceArenaSubpath(ctx, innerGeom);
       ctx.fillStyle = 'rgba(249, 115, 22, 0.14)';
-      ctx.fillRect(m, m, this.level.arena.width - m * 2, inset);
-      ctx.fillRect(m, this.level.arena.height - m - inset, this.level.arena.width - m * 2, inset);
-      ctx.fillRect(m, m + inset, inset, this.level.arena.height - (m + inset) * 2);
-      ctx.fillRect(
-        this.level.arena.width - m - inset,
-        m + inset,
-        inset,
-        this.level.arena.height - (m + inset) * 2
-      );
+      ctx.fill('evenodd');
 
       // Final safe zone dashed guide
+      ctx.beginPath();
+      traceArenaSubpath(ctx, finalGeom);
       ctx.strokeStyle = 'rgba(249, 115, 22, 0.32)';
       ctx.setLineDash([8, 8]);
       ctx.lineWidth = 1.5;
-      ctx.strokeRect(
-        m + maxInset,
-        m + maxInset,
-        this.level.arena.width - (m + maxInset) * 2,
-        this.level.arena.height - (m + maxInset) * 2
-      );
+      ctx.stroke();
       ctx.setLineDash([]);
 
       // Active closing wall
+      ctx.beginPath();
+      traceArenaSubpath(ctx, innerGeom);
       ctx.strokeStyle = '#f97316';
       ctx.lineWidth = 3;
-      ctx.strokeRect(
-        m + inset,
-        m + inset,
-        this.level.arena.width - (m + inset) * 2,
-        this.level.arena.height - (m + inset) * 2
-      );
+      ctx.stroke();
     }
   }
 

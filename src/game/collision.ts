@@ -1,3 +1,11 @@
+import {
+  containsPoint,
+  getArenaBoundsBox,
+  queryArenaBoundary,
+  resolveArenaGeometry,
+  type ArenaGeometry,
+  type ArenaGeometryConfig,
+} from './arena.ts';
 import { GAME_CONFIG, type Vec2 } from './types.ts';
 
 export function clamp(value: number, min: number, max: number): number {
@@ -26,17 +34,101 @@ export function circlesOverlap(
   return distanceSq(ax, ay, bx, by) <= rSum * rSum;
 }
 
-export interface ArenaBounds {
+export interface ArenaBounds extends ArenaGeometryConfig {
   width: number;
   height: number;
   margin: number;
 }
 
 const DEFAULT_ARENA_BOUNDS: ArenaBounds = {
+  shape: 'rect',
   width: GAME_CONFIG.arenaWidth,
   height: GAME_CONFIG.arenaHeight,
   margin: GAME_CONFIG.arenaMargin,
 };
+
+export interface ArenaMovementResult {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  collided: boolean;
+  normal: Vec2;
+}
+
+/**
+ * Radius-aware movement resolver with sub-stepped anti-tunneling and smooth
+ * tangential wall sliding for square, rect, circle, and hex arenas.
+ */
+export function resolveArenaMovement(
+  startX: number,
+  startY: number,
+  dx: number,
+  dy: number,
+  vx: number,
+  vy: number,
+  radius: number,
+  geom: ArenaGeometry
+): ArenaMovementResult {
+  const moveDist = Math.hypot(dx, dy);
+  const maxStep = Math.max(4, radius * 0.5);
+  const steps = moveDist > maxStep ? Math.min(24, Math.ceil(moveDist / maxStep)) : 1;
+  const stepX = dx / steps;
+  const stepY = dy / steps;
+
+  let curX = startX;
+  let curY = startY;
+  let curVx = vx;
+  let curVy = vy;
+  let collided = false;
+  let lastNx = 0;
+  let lastNy = -1;
+
+  for (let s = 0; s < steps; s++) {
+    curX += stepX;
+    curY += stepY;
+
+    const contact = queryArenaBoundary(geom, curX, curY, radius);
+    if (!contact.inside) {
+      collided = true;
+      curX = contact.closest.x;
+      curY = contact.closest.y;
+      lastNx = contact.normal.x;
+      lastNy = contact.normal.y;
+
+      // Remove only the outward normal component so tangential velocity slides smoothly
+      const vDotN = curVx * lastNx + curVy * lastNy;
+      if (vDotN < 0) {
+        curVx -= lastNx * vDotN;
+        curVy -= lastNy * vDotN;
+      }
+    }
+  }
+
+  // Final safety pass guarantees exact containment even at acute corners or high inset
+  const finalCheck = queryArenaBoundary(geom, curX, curY, radius);
+  if (!finalCheck.inside) {
+    collided = true;
+    curX = finalCheck.closest.x;
+    curY = finalCheck.closest.y;
+    lastNx = finalCheck.normal.x;
+    lastNy = finalCheck.normal.y;
+    const vDotN = curVx * lastNx + curVy * lastNy;
+    if (vDotN < 0) {
+      curVx -= lastNx * vDotN;
+      curVy -= lastNy * vDotN;
+    }
+  }
+
+  return {
+    x: curX,
+    y: curY,
+    vx: curVx,
+    vy: curVy,
+    collided,
+    normal: { x: lastNx, y: lastNy },
+  };
+}
 
 export function clampToArena(
   x: number,
@@ -45,15 +137,9 @@ export function clampToArena(
   extraInset = 0,
   bounds: ArenaBounds = DEFAULT_ARENA_BOUNDS
 ): Vec2 {
-  const inset = bounds.margin + Math.max(0, extraInset) + radius;
-  const minX = Math.min(inset, bounds.width / 2);
-  const maxX = Math.max(minX, bounds.width - inset);
-  const minY = Math.min(inset, bounds.height / 2);
-  const maxY = Math.max(minY, bounds.height - inset);
-  return {
-    x: clamp(x, minX, maxX),
-    y: clamp(y, minY, maxY),
-  };
+  const geom = resolveArenaGeometry(bounds, extraInset);
+  const contact = queryArenaBoundary(geom, x, y, radius);
+  return { x: contact.closest.x, y: contact.closest.y };
 }
 
 export function normalizeVector(x: number, y: number): Vec2 {
@@ -125,6 +211,7 @@ export interface ShardPlacementOptions {
   extraInset?: number;
   avoidCenterRadius?: number;
   bounds?: ArenaBounds;
+  geometry?: ArenaGeometry;
   obstacles?: readonly { x: number; y: number; radius: number }[];
 }
 
@@ -137,21 +224,27 @@ export function generateReachableShardPositions(
 ): Vec2[] {
   const bounds = options.bounds ?? DEFAULT_ARENA_BOUNDS;
   const obstacles = options.obstacles ?? [];
+  const extraInset = Math.max(0, options.extraInset ?? 0);
+  const geom = options.geometry ?? resolveArenaGeometry(bounds, extraInset);
+  const avoidCenterRadius = Math.max(0, options.avoidCenterRadius ?? 0);
+  const rawPad = Math.min(64, Math.min(bounds.width, bounds.height) * 0.08);
+  const shardMargin = Math.min(rawPad, Math.max(18, Math.min(geom.halfW, geom.halfH) * 0.35));
+  const box = getArenaBoundsBox(geom, shardMargin);
+  const spanX = Math.max(1, box.maxX - box.minX);
+  const spanY = Math.max(1, box.maxY - box.minY);
+  const span = Math.min(spanX, spanY);
+
+  const isInsideArena = (x: number, y: number, pad = shardMargin): boolean =>
+    containsPoint(geom, x, y, pad);
+
   const isClearOfObstacles = (x: number, y: number, pad = 26): boolean => {
     for (const obs of obstacles) {
       if (distance(x, y, obs.x, obs.y) < obs.radius + pad) return false;
     }
     return true;
   };
+
   const rng = createSeededRng((seed ^ (timeline * 2654435761)) >>> 0);
-  const extraInset = Math.max(0, options.extraInset ?? 0);
-  const avoidCenterRadius = Math.max(0, options.avoidCenterRadius ?? 0);
-  const rawPad = bounds.margin + extraInset + Math.min(64, Math.min(bounds.width, bounds.height) * 0.08);
-  const padX = Math.min(rawPad, Math.max(bounds.margin, bounds.width * 0.35));
-  const padY = Math.min(rawPad, Math.max(bounds.margin, bounds.height * 0.35));
-  const maxX = Math.max(padX + 1, bounds.width - padX);
-  const maxY = Math.max(padY + 1, bounds.height - padY);
-  const span = Math.min(maxX - padX, maxY - padY);
   const minDistFromSpawn = Math.min(Math.max(145, avoidCenterRadius), Math.max(40, span * 0.35));
   const minDistBetweenShards = Math.min(
     Math.max(145, Math.min(200, span * 0.36)),
@@ -165,11 +258,12 @@ export function generateReachableShardPositions(
 
   for (let i = 0; i < count; i++) {
     let placed = false;
-    for (let attempt = 0; attempt < 100; attempt++) {
+    for (let attempt = 0; attempt < 120; attempt++) {
       const candidate: Vec2 = {
-        x: padX + rng() * Math.max(10, maxX - padX),
-        y: padY + rng() * Math.max(10, maxY - padY),
+        x: box.minX + rng() * spanX,
+        y: box.minY + rng() * spanY,
       };
+      if (!isInsideArena(candidate.x, candidate.y)) continue;
       if (distance(candidate.x, candidate.y, spawn.x, spawn.y) < minDistFromSpawn) continue;
       if (!isClearOfObstacles(candidate.x, candidate.y)) continue;
       if (positions.some((p) => distance(candidate.x, candidate.y, p.x, p.y) < minDistBetweenShards)) {
@@ -181,22 +275,26 @@ export function generateReachableShardPositions(
     }
 
     if (!placed) {
-      let fallback: Vec2 = {
-        x: clamp(spawn.x + Math.cos(baseAngle + (i * Math.PI * 2) / Math.max(1, count)) * ringRadius, padX, maxX),
-        y: clamp(spawn.y + Math.sin(baseAngle + (i * Math.PI * 2) / Math.max(1, count)) * ringRadius, padY, maxY),
-      };
-      for (let step = 0; step < 24; step++) {
-        const angle = baseAngle + (i * Math.PI * 2) / Math.max(1, count) + step * (Math.PI / 12);
-        const raw = {
-          x: clamp(spawn.x + Math.cos(angle) * ringRadius, padX, maxX),
-          y: clamp(spawn.y + Math.sin(angle) * ringRadius, padY, maxY),
-        };
-        if (isClearOfObstacles(raw.x, raw.y)) {
-          fallback = raw;
+      let foundFallback: Vec2 | null = null;
+      for (let step = 0; step < 36; step++) {
+        const angle = baseAngle + (i * Math.PI * 2) / Math.max(1, count) + step * (Math.PI / 18);
+        const raw = queryArenaBoundary(
+          geom,
+          spawn.x + Math.cos(angle) * ringRadius,
+          spawn.y + Math.sin(angle) * ringRadius,
+          shardMargin
+        ).closest;
+        if (isInsideArena(raw.x, raw.y, shardMargin * 0.75) && isClearOfObstacles(raw.x, raw.y)) {
+          foundFallback = raw;
           break;
         }
       }
-      positions.push(fallback);
+      if (!foundFallback) {
+        throw new Error(
+          `Unable to place shard ${i + 1}/${count} inside ${geom.shape} arena without violating constraints`
+        );
+      }
+      positions.push(foundFallback);
     }
   }
 
