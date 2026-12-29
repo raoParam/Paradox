@@ -32,6 +32,10 @@ import {
 } from '../game/progression/economy.ts';
 import { getSelectedProfileAvatar } from '../game/content/avatars.ts';
 import { computeRank, loadPlayerProfile } from '../game/progression/profile.ts';
+import {
+  downloadProgressBackupFile,
+  importProgressBackup,
+} from '../game/persistence/backup.ts';
 
 export interface ScreensActions {
   onPlay: () => void;
@@ -713,7 +717,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
       panelHtml = `
         <div class="set-panel-head">
           <h3>UPDATES</h3>
-          <p>Current game version and update status.</p>
+          <p>Current game version, update status, and save backup.</p>
         </div>
         <div class="ota-strip set-ota-card" data-ota-strip>
           <div class="ota-meta">
@@ -721,6 +725,17 @@ export function createScreens(actions: ScreensActions): ScreensView {
             <span class="ota-state" data-ota-state></span>
           </div>
           ${otaStatus.isNative ? `<button class="ota-check-btn" type="button" data-action="ota-check">CHECK</button>` : ''}
+        </div>
+        <div class="set-backup-card">
+          <div class="set-backup-meta">
+            <strong>SAVE BACKUP</strong>
+            <small data-backup-status>Keep a copy of your progress before reinstalling.</small>
+          </div>
+          <div class="set-backup-actions">
+            <button class="pref-action-btn" type="button" data-action="backup-export">EXPORT</button>
+            <button class="pref-action-btn" type="button" data-action="backup-import">IMPORT</button>
+            <input type="file" accept="application/json,.json" class="hidden" data-backup-file />
+          </div>
         </div>
         <p class="set-updates-note">Updates install cleanly in the background and apply the next time you open the game.</p>
       `;
@@ -788,6 +803,48 @@ export function createScreens(actions: ScreensActions): ScreensView {
       updateOtaStrip(otaStatus);
       otaCheckBtn?.addEventListener('click', () => {
         actions.onCheckOtaUpdate();
+      });
+
+      const backupStatusEl = overlay.querySelector<HTMLElement>('[data-backup-status]');
+      const backupFileInput = overlay.querySelector<HTMLInputElement>('[data-backup-file]');
+      overlay.querySelector('[data-action="backup-export"]')?.addEventListener('click', () => {
+        try {
+          const { filename } = downloadProgressBackupFile();
+          if (backupStatusEl) {
+            backupStatusEl.textContent = `Saved ${filename}`;
+          }
+        } catch {
+          if (backupStatusEl) {
+            backupStatusEl.textContent = 'Could not export backup on this device.';
+          }
+        }
+      });
+      overlay.querySelector('[data-action="backup-import"]')?.addEventListener('click', () => {
+        backupFileInput?.click();
+      });
+      backupFileInput?.addEventListener('change', () => {
+        const file = backupFileInput.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const text = typeof reader.result === 'string' ? reader.result : '';
+          const res = importProgressBackup(text);
+          if (backupStatusEl) {
+            backupStatusEl.textContent = res.ok
+              ? 'Progress restored! Returning to Lobby updates your profile.'
+              : res.message;
+          }
+          if (res.ok) {
+            actions.onCosmeticsChanged();
+          }
+        };
+        reader.onerror = () => {
+          if (backupStatusEl) {
+            backupStatusEl.textContent = 'Could not read the selected backup file.';
+          }
+        };
+        reader.readAsText(file);
+        backupFileInput.value = '';
       });
     }
 

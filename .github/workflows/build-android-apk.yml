@@ -1,34 +1,47 @@
-name: Build Android APK
+name: Build & Publish Signed Native Android APK
 
-# Manual trigger only so APK builds never run automatically on routine web/OTA pushes.
+# Runs ONLY for approved native releases (explicit tag native-v* or manual workflow_dispatch).
+# Routine web/OTA pushes to main NEVER trigger Android APK builds.
 on:
+  push:
+    tags:
+      - 'native-v*'
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Optional Android versionName override (e.g. 1.0)'
+        description: 'Android versionName (e.g. 1.1.3). Defaults to package.json version.'
         required: false
         type: string
       version_code:
-        description: 'Optional Android versionCode override (integer >= 1)'
+        description: 'Strictly increasing Android versionCode integer (e.g. 2)'
+        required: true
+        type: string
+      release_notes:
+        description: 'Short player-facing release notes for native-latest.json'
         required: false
         type: string
       update_label:
-        description: 'Optional short build label shown in Settings (leave blank for production baseline)'
+        description: 'Optional short build label shown in Settings'
         required: false
         type: string
+      publish_release:
+        description: 'Publish signed APK and native-latest.json to GitHub Releases'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: android-apk-${{ github.ref }}
-  cancel-in-progress: true
+  group: android-native-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build-apk:
-    name: Build PARADOX OTA-Enabled Debug APK
+  build-signed-apk:
+    name: Build, Sign & Verify Native Android Release
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -58,28 +71,46 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-      - name: Verify OTA public key is configured
+      - name: Verify permanent signing & OTA public key secrets
         env:
           OTA_PUBLIC_KEY: ${{ secrets.OTA_PUBLIC_KEY }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$OTA_PUBLIC_KEY" ]; then
-            echo "Using OTA_PUBLIC_KEY from GitHub Actions secret."
-          elif [ -f config/ota-public.pem ] && grep -q "BEGIN PUBLIC KEY" config/ota-public.pem; then
-            echo "Using committed config/ota-public.pem."
-          else
-            echo "::error::Missing OTA RSA public key! Add GitHub Secret OTA_PUBLIC_KEY or commit config/ota-public.pem before building an OTA-enabled APK."
+          MISSING=""
+          if [ -z "$OTA_PUBLIC_KEY" ] && ! { [ -f config/ota-public.pem ] && grep -q "BEGIN PUBLIC KEY" config/ota-public.pem; }; then
+            MISSING="$MISSING OTA_PUBLIC_KEY(or_config/ota-public.pem)"
+          fi
+          [ -z "$ANDROID_KEYSTORE_BASE64" ] && MISSING="$MISSING ANDROID_KEYSTORE_BASE64"
+          [ -z "$ANDROID_KEYSTORE_PASSWORD" ] && MISSING="$MISSING ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$ANDROID_KEY_ALIAS" ] && MISSING="$MISSING ANDROID_KEY_ALIAS"
+          [ -z "$ANDROID_KEY_PASSWORD" ] && MISSING="$MISSING ANDROID_KEY_PASSWORD"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required secret(s) for signed native APK release:$MISSING"
+            echo "::error::See NATIVE_UPDATES.md for one-time permanent keystore generation."
             exit 1
           fi
+          echo "All required signing and OTA public key secrets are present."
+
+      - name: Decode permanent release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/paradox-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Typecheck & run automated tests
+        run: npm run typecheck && npm test
 
       - name: Build web bundle
         env:
-          PARADOX_BUNDLE_ID: bundled-${{ github.sha }}
           PARADOX_UPDATE_LABEL: ${{ inputs.update_label }}
         run: |
           export PARADOX_BUNDLE_ID="bundled-${GITHUB_SHA:0:8}"
@@ -90,41 +121,131 @@ jobs:
           OTA_PUBLIC_KEY: ${{ secrets.OTA_PUBLIC_KEY }}
         run: npx cap sync android
 
-      - name: Apply optional version overrides
-        if: inputs.version_name != '' || inputs.version_code != ''
+      - name: Resolve versionName and versionCode
+        id: meta
         env:
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
           INPUT_VERSION_CODE: ${{ inputs.version_code }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
+          PKG_VER=$(jq -r '.version' package.json)
+          if [ -n "$INPUT_VERSION_NAME" ]; then
+            VNAME="$INPUT_VERSION_NAME"
+          elif [[ "$REF_NAME" == native-v* ]]; then
+            VNAME="${REF_NAME#native-v}"
+          else
+            VNAME="$PKG_VER"
+          fi
+          VCODE="${INPUT_VERSION_CODE:-}"
+          if [ -z "$VCODE" ]; then
+            VCODE=$(grep -oE 'versionCode\s+[0-9]+' android/app/build.gradle | awk '{print $2}' | head -n 1)
+          fi
+          if ! [[ "$VCODE" =~ ^[0-9]+$ ]] || [ "$VCODE" -lt 1 ]; then
+            echo "::error::Invalid versionCode: $VCODE"
+            exit 1
+          fi
+          echo "version_name=$VNAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VCODE" >> "$GITHUB_OUTPUT"
+          echo "tag=native-v${VNAME}" >> "$GITHUB_OUTPUT"
           node -e '
             const fs = require("fs");
             const p = "android/app/build.gradle";
             let g = fs.readFileSync(p, "utf8");
-            if (process.env.INPUT_VERSION_NAME) {
-              g = g.replace(/versionName\s+"[^"]+"/, `versionName "${process.env.INPUT_VERSION_NAME}"`);
-            }
-            if (process.env.INPUT_VERSION_CODE) {
-              const code = parseInt(process.env.INPUT_VERSION_CODE, 10);
-              if (!Number.isInteger(code) || code < 1) throw new Error("Invalid version_code");
-              g = g.replace(/versionCode\s+\d+/, `versionCode ${code}`);
-            }
+            g = g.replace(/versionName\s+"[^"]+"/, `versionName "${process.argv[1]}"`);
+            g = g.replace(/versionCode\s+\d+/, `versionCode ${process.argv[2]}`);
             fs.writeFileSync(p, g);
-          '
+          ' "$VNAME" "$VCODE"
 
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew
 
-      - name: Build Debug APK
+      - name: Build Signed Release APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ env.ANDROID_KEYSTORE_PATH }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
 
-      - name: Rename APK artifact
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk PARADOX-debug.apk
+      - name: Verify APK signature and generate native-latest.json
+        id: manifest
+        env:
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          INPUT_NOTES: ${{ inputs.release_notes }}
+        run: |
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          APK_NAME="PARADOX-v${VERSION_NAME}-b${VERSION_CODE}.apk"
+          cp "$APK_SRC" "$APK_NAME"
 
-      - name: Upload APK artifact
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$APK_NAME")
+          echo "$VERIFY_OUT"
+          SIGNER_SHA256=$(echo "$VERIFY_OUT" | grep -m1 'Signer #1 certificate SHA-256 digest:' | awk '{print $NF}' | tr '[:upper:]' '[:lower:]')
+          if [ "${#SIGNER_SHA256}" -ne 64 ]; then
+            echo "::error::Failed to extract valid signing certificate SHA-256 digest."
+            exit 1
+          fi
+
+          APK_SHA256=$(sha256sum "$APK_NAME" | awk '{print $1}')
+          APK_SIZE=$(stat -c%s "$APK_NAME")
+          META_NOTES=$(jq -r '.releaseNotes // ""' release-meta.json 2>/dev/null || echo '')
+          FINAL_NOTES="${INPUT_NOTES:-$META_NOTES}"
+          APK_URL="https://github.com/raoParam/Paradox/releases/download/${TAG}/${APK_NAME}"
+          RELEASED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          jq -n \
+            --arg versionName "$VERSION_NAME" \
+            --argjson versionCode "$VERSION_CODE" \
+            --arg apkUrl "$APK_URL" \
+            --arg sha256 "$APK_SHA256" \
+            --arg signerSha256 "$SIGNER_SHA256" \
+            --argjson sizeBytes "$APK_SIZE" \
+            --arg releaseNotes "$FINAL_NOTES" \
+            --arg releasedAt "$RELEASED_AT" \
+            '{
+              schemaVersion: 1,
+              versionName: $versionName,
+              versionCode: $versionCode,
+              apkUrl: $apkUrl,
+              sha256: $sha256,
+              signerSha256: $signerSha256,
+              sizeBytes: $sizeBytes,
+              releaseNotes: $releaseNotes,
+              releasedAt: $releasedAt
+            }' > native-latest.json
+
+          cat native-latest.json
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed APK & manifest artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: PARADOX-debug-apk
-          path: PARADOX-debug.apk
+          name: PARADOX-native-release-${{ steps.meta.outputs.version_name }}
+          path: |
+            ${{ steps.manifest.outputs.apk_name }}
+            native-latest.json
           retention-days: 30
           if-no-files-found: error
+
+      - name: Publish GitHub Release assets
+        if: startsWith(github.ref, 'refs/tags/native-v') || inputs.publish_release == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          APK_NAME: ${{ steps.manifest.outputs.apk_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_NAME" native-latest.json --clobber
+          else
+            gh release create "$TAG" "$APK_NAME" native-latest.json \
+              --title "PARADOX v${VERSION_NAME} (Android)" \
+              --notes-file <(jq -r '.releaseNotes' native-latest.json)
+          fi
+
+      - name: Cleanup temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/paradox-release.jks"

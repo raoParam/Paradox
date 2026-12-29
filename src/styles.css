@@ -6589,4 +6589,84 @@ input[type='range'] { width: 126px; accent-color: var(--emerald); }
   }
 }
 
+/* --- Unified Hybrid Update Progress & Save Backup Card --- */
+.ota-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.ota-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+
+.ota-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #00f5a0, #38bdf8);
+  transition: width 0.16s ease-out;
+}
+
+.ota-progress-fill.indeterminate {
+  animation: otaPulseBar 1.2s ease-in-out infinite;
+}
+
+@keyframes otaPulseBar {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+.ota-progress-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+  text-align: center;
+}
+
+.set-backup-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(5, 10, 18, 0.72);
+}
+
+.set-backup-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.set-backup-meta strong {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: #f8fafc;
+}
+
+.set-backup-meta small {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.set-backup-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.reduced-motion .ota-progress-fill.indeterminate {
+  animation: none;
+}
+
+
 
