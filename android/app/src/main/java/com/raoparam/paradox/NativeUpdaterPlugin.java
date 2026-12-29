@@ -133,6 +133,56 @@ public class NativeUpdaterPlugin extends Plugin {
         }
     }
 
+    /**
+     * Fetches the native release manifest via HttpURLConnection inside Android native code
+     * to avoid WebView CORS blocks on GitHub Releases redirects (https://localhost -> github.com).
+     */
+    @PluginMethod
+    public void fetchManifest(PluginCall call) {
+        final String urlStr = call.getString("url", "");
+        if (urlStr == null || !urlStr.startsWith(ALLOWED_INITIAL_PREFIX)) {
+            call.reject("Untrusted manifest URL.", "INVALID_URL");
+            return;
+        }
+        executor.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                conn = openVerifiedConnection(urlStr);
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("Cache-Control", "no-store");
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    call.reject("Manifest request failed with HTTP " + code + ".", "HTTP_ERROR");
+                    return;
+                }
+                StringBuilder sb = new StringBuilder();
+                try (InputStream in = new BufferedInputStream(conn.getInputStream())) {
+                    byte[] buf = new byte[4096];
+                    int read;
+                    int total = 0;
+                    while ((read = in.read(buf)) != -1) {
+                        total += read;
+                        if (total > 64 * 1024) {
+                            call.reject("Manifest exceeds maximum allowed size.", "MANIFEST_TOO_LARGE");
+                            return;
+                        }
+                        sb.append(new String(buf, 0, read, StandardCharsets.UTF_8));
+                    }
+                }
+                JSObject ret = new JSObject();
+                ret.put("rawJson", sb.toString());
+                ret.put("statusCode", code);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Failed to fetch native manifest: " + e.getMessage(), "NETWORK_ERROR");
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        });
+    }
+
     @PluginMethod
     public void saveBackupFile(PluginCall call) {
         String rawName = call.getString("fileName", "paradox-backup.json");
