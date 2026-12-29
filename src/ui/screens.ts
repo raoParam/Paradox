@@ -638,11 +638,6 @@ export function createScreens(actions: ScreensActions): ScreensView {
     overlay.className = 'overlay modal-mode';
     replayChipEl = null;
     lobbyFullscreenBtn = null;
-    otaVersionEl = null;
-    otaStateEl = null;
-    otaCheckBtn = null;
-    const s = actions.getSettings();
-    const otaStatus = actions.getOtaStatus();
     const inGame = settingsOrigin === 'paused' && lastSnapshot !== null;
 
     const sections: Readonly<Array<{ id: 'audio' | 'graphics' | 'controls' | 'updates'; label: string }>> = [
@@ -652,70 +647,74 @@ export function createScreens(actions: ScreensActions): ScreensView {
       { id: 'updates', label: 'UPDATES' },
     ];
 
-    let panelHtml = '';
-    if (activeSettingsTab === 'audio') {
-      panelHtml = `
-        <div class="set-panel-head">
-          <h3>AUDIO &amp; HAPTICS</h3>
-          <p>Sound effects, master volume, and touch feedback.</p>
-        </div>
-        <div class="pref-list">
-          <div class="pref-row">
-            <label for="opt-sound">Sound Effects<small>In-game cues and impacts</small></label>
-            <input id="opt-sound" class="toggle" type="checkbox" ${s.soundEnabled ? 'checked' : ''} />
+    const buildPanelHtml = (tab: 'audio' | 'graphics' | 'controls' | 'updates'): string => {
+      const s = actions.getSettings();
+      const otaStatus = actions.getOtaStatus();
+      if (tab === 'audio') {
+        return `
+          <div class="set-panel-head">
+            <h3>AUDIO &amp; HAPTICS</h3>
+            <p>Sound effects, master volume, and touch feedback.</p>
           </div>
-          <div class="pref-row">
-            <label for="opt-vol">Master Volume<small>${Math.round(s.volume * 100)}%</small></label>
-            <input id="opt-vol" type="range" min="0" max="1" step="0.05" value="${s.volume}" />
+          <div class="pref-list">
+            <div class="pref-row">
+              <label for="opt-sound">Sound Effects<small>In-game cues and impacts</small></label>
+              <input id="opt-sound" class="toggle" type="checkbox" ${s.soundEnabled ? 'checked' : ''} />
+            </div>
+            <div class="pref-row">
+              <label for="opt-vol">Master Volume<small>${Math.round(s.volume * 100)}%</small></label>
+              <input id="opt-vol" type="range" min="0" max="1" step="0.05" value="${s.volume}" />
+            </div>
+            <div class="pref-row">
+              <label for="opt-vibe">Vibration<small>Subtle haptics on supported devices</small></label>
+              <input id="opt-vibe" class="toggle" type="checkbox" ${s.vibrationEnabled ? 'checked' : ''} />
+            </div>
           </div>
-          <div class="pref-row">
-            <label for="opt-vibe">Vibration<small>Subtle haptics on supported devices</small></label>
-            <input id="opt-vibe" class="toggle" type="checkbox" ${s.vibrationEnabled ? 'checked' : ''} />
+        `;
+      }
+      if (tab === 'graphics') {
+        return `
+          <div class="set-panel-head">
+            <h3>GRAPHICS</h3>
+            <p>Visual clarity, comfort, and device performance.</p>
           </div>
-        </div>
-      `;
-    } else if (activeSettingsTab === 'graphics') {
-      panelHtml = `
-        <div class="set-panel-head">
-          <h3>GRAPHICS</h3>
-          <p>Visual clarity, comfort, and device performance.</p>
-        </div>
-        <div class="pref-list">
-          <div class="pref-row">
-            <label for="opt-shake">Screen Shake<small>Impact punch during collisions</small></label>
-            <input id="opt-shake" class="toggle" type="checkbox" ${s.screenShake ? 'checked' : ''} />
+          <div class="pref-list">
+            <div class="pref-row">
+              <label for="opt-shake">Screen Shake<small>Impact punch during collisions</small></label>
+              <input id="opt-shake" class="toggle" type="checkbox" ${s.screenShake ? 'checked' : ''} />
+            </div>
+            <div class="pref-row">
+              <label for="opt-reduced">Reduced Motion<small>Calmer transitions and fewer flashes</small></label>
+              <input id="opt-reduced" class="toggle" type="checkbox" ${s.reducedMotion ? 'checked' : ''} />
+            </div>
+            <div class="pref-row">
+              <label for="opt-lowfx">Low Effects<small>Smoother frame rate on older devices</small></label>
+              <input id="opt-lowfx" class="toggle" type="checkbox" ${s.lowEffects ? 'checked' : ''} />
+            </div>
           </div>
-          <div class="pref-row">
-            <label for="opt-reduced">Reduced Motion<small>Calmer transitions and fewer flashes</small></label>
-            <input id="opt-reduced" class="toggle" type="checkbox" ${s.reducedMotion ? 'checked' : ''} />
+        `;
+      }
+      if (tab === 'controls') {
+        return `
+          <div class="set-panel-head">
+            <h3>CONTROLS</h3>
+            <p>Tune button placement for your hands.</p>
           </div>
-          <div class="pref-row">
-            <label for="opt-lowfx">Low Effects<small>Smoother frame rate on older devices</small></label>
-            <input id="opt-lowfx" class="toggle" type="checkbox" ${s.lowEffects ? 'checked' : ''} />
+          <div class="pref-list">
+            <div class="pref-row">
+              <label for="opt-left">Left-Handed Layout<small>Swap joystick and action buttons</small></label>
+              <input id="opt-left" class="toggle" type="checkbox" ${s.leftHandedControls ? 'checked' : ''} />
+            </div>
+            <div class="pref-row">
+              <label>Customize Touch Controls<small>Drag, resize, and adjust button opacity</small></label>
+              <button class="pref-action-btn" type="button" data-action="customize-controls">
+                ${UI_ICONS.sliders(13)}<span>EDIT</span>
+              </button>
+            </div>
           </div>
-        </div>
-      `;
-    } else if (activeSettingsTab === 'controls') {
-      panelHtml = `
-        <div class="set-panel-head">
-          <h3>CONTROLS</h3>
-          <p>Tune button placement for your hands.</p>
-        </div>
-        <div class="pref-list">
-          <div class="pref-row">
-            <label for="opt-left">Left-Handed Layout<small>Swap joystick and action buttons</small></label>
-            <input id="opt-left" class="toggle" type="checkbox" ${s.leftHandedControls ? 'checked' : ''} />
-          </div>
-          <div class="pref-row">
-            <label>Customize Touch Controls<small>Drag, resize, and adjust button opacity</small></label>
-            <button class="pref-action-btn" type="button" data-action="customize-controls">
-              ${UI_ICONS.sliders(13)}<span>EDIT</span>
-            </button>
-          </div>
-        </div>
-      `;
-    } else {
-      panelHtml = `
+        `;
+      }
+      return `
         <div class="set-panel-head">
           <h3>UPDATES</h3>
           <p>Current game version, update status, and save backup.</p>
@@ -749,8 +748,9 @@ export function createScreens(actions: ScreensActions): ScreensView {
         </div>
         <p class="set-updates-note">Updates install cleanly in the background and apply the next time you open the game.</p>
       `;
-    }
+    };
 
+    // Mount the fixed landscape shell ONCE; tab switches replace only [data-set-content].
     overlay.innerHTML = `
       <div class="modal-sheet modal-sheet-wide set-sheet panel-enter">
         <div class="sheet-head">
@@ -778,8 +778,8 @@ export function createScreens(actions: ScreensActions): ScreensView {
               .join('')}
           </nav>
 
-          <div class="set-content" role="tabpanel">
-            ${panelHtml}
+          <div class="set-content" data-set-content role="tabpanel">
+            <div class="set-panel-inner" data-set-inner></div>
           </div>
         </div>
 
@@ -789,119 +789,8 @@ export function createScreens(actions: ScreensActions): ScreensView {
       </div>
     `;
 
-    overlay.querySelectorAll<HTMLButtonElement>('[data-set-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const next = btn.dataset.setTab as 'audio' | 'graphics' | 'controls' | 'updates';
-        if (!next || next === activeSettingsTab) return;
-        activeSettingsTab = next;
-        renderSettings();
-      });
-    });
-
-    overlay.querySelector('[data-action="resume-from-settings"]')?.addEventListener('click', () => {
-      settingsOrigin = 'main';
-      actions.onResume();
-    });
-    overlay.querySelector('[data-action="customize-controls"]')?.addEventListener('click', () => {
-      actions.onCustomizeControls();
-    });
-
-    if (activeSettingsTab === 'updates') {
-      otaVersionEl = overlay.querySelector<HTMLElement>('[data-ota-version]');
-      otaStateEl = overlay.querySelector<HTMLElement>('[data-ota-state]');
-      otaCheckBtn = overlay.querySelector<HTMLButtonElement>('[data-action="ota-check"]');
-      updateOtaStrip(otaStatus);
-      otaCheckBtn?.addEventListener('click', () => {
-        actions.onCheckOtaUpdate();
-      });
-
-      const backupStatusEl = overlay.querySelector<HTMLElement>('[data-backup-status]');
-      const backupFileInput = overlay.querySelector<HTMLInputElement>('[data-backup-file]');
-      const backupDrawer = overlay.querySelector<HTMLElement>('[data-backup-drawer]');
-      const backupTextarea = overlay.querySelector<HTMLTextAreaElement>('[data-backup-textarea]');
-
-      const applyImportedJson = (text: string) => {
-        const res = importProgressBackup(text);
-        if (backupStatusEl) {
-          backupStatusEl.textContent = res.ok
-            ? 'Progress restored and settings refreshed!'
-            : res.message;
-        }
-        if (res.ok) {
-          saveSettings(res.save.settings);
-          actions.onSettingsChange(res.save.settings);
-          actions.onCosmeticsChanged();
-          backupDrawer?.classList.add('hidden');
-        }
-      };
-
-      overlay.querySelector('[data-action="backup-export"]')?.addEventListener('click', () => {
-        void exportProgressBackupConfirmed({
-          isNative: otaStatus.isNative,
-          nativeWriter: getNativeUpdaterBridge(),
-        }).then((res) => {
-          if (backupStatusEl) {
-            backupStatusEl.textContent = res.ok ? res.detail : res.message;
-          }
-          if (!res.ok && res.backupJson && backupDrawer && backupTextarea) {
-            backupTextarea.value = res.backupJson;
-            backupDrawer.classList.remove('hidden');
-            backupTextarea.select();
-          }
-        });
-      });
-      overlay.querySelector('[data-action="backup-paste-toggle"]')?.addEventListener('click', () => {
-        backupDrawer?.classList.toggle('hidden');
-        if (backupDrawer && !backupDrawer.classList.contains('hidden')) {
-          backupTextarea?.focus();
-        }
-      });
-      overlay.querySelector('[data-action="backup-drawer-close"]')?.addEventListener('click', () => {
-        backupDrawer?.classList.add('hidden');
-      });
-      overlay.querySelector('[data-action="backup-copy-text"]')?.addEventListener('click', () => {
-        if (!backupTextarea || !backupTextarea.value.trim()) {
-          if (backupStatusEl) backupStatusEl.textContent = 'Nothing to copy — tap EXPORT first.';
-          return;
-        }
-        backupTextarea.select();
-        if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
-          void navigator.clipboard.writeText(backupTextarea.value).then(
-            () => { if (backupStatusEl) backupStatusEl.textContent = 'Backup copied to clipboard.'; },
-            () => { if (backupStatusEl) backupStatusEl.textContent = 'Text selected — copy manually with your device menu.'; }
-          );
-        } else {
-          if (backupStatusEl) backupStatusEl.textContent = 'Text selected — copy manually with your device menu.';
-        }
-      });
-      overlay.querySelector('[data-action="backup-restore-text"]')?.addEventListener('click', () => {
-        const text = backupTextarea?.value?.trim() ?? '';
-        if (!text) {
-          if (backupStatusEl) backupStatusEl.textContent = 'Paste backup JSON into the box first.';
-          return;
-        }
-        applyImportedJson(text);
-      });
-      overlay.querySelector('[data-action="backup-import"]')?.addEventListener('click', () => {
-        backupFileInput?.click();
-      });
-      backupFileInput?.addEventListener('change', () => {
-        const file = backupFileInput.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          const text = typeof reader.result === 'string' ? reader.result : '';
-          applyImportedJson(text);
-        };
-        reader.onerror = () => {
-          if (backupStatusEl) {
-            backupStatusEl.textContent = 'Could not read the selected backup file.';
-          }
-        };
-        reader.readAsText(file);
-        backupFileInput.value = '';
-      });
-    }
+    const contentEl = overlay.querySelector<HTMLElement>('[data-set-content]')!;
+    const railButtons = Array.from(overlay.querySelectorAll<HTMLButtonElement>('[data-set-tab]'));
 
     const commit = (patch: Partial<GameSettings>) => {
       const next = { ...actions.getSettings(), ...patch };
@@ -909,29 +798,170 @@ export function createScreens(actions: ScreensActions): ScreensView {
       actions.onSettingsChange(next);
     };
 
-    const volLabel = overlay.querySelector('label[for="opt-vol"] small');
-    overlay.querySelector<HTMLInputElement>('#opt-sound')?.addEventListener('change', (e) => {
-      commit({ soundEnabled: (e.target as HTMLInputElement).checked });
+    const bindPanelControls = (panelRoot: HTMLElement) => {
+      const otaStatus = actions.getOtaStatus();
+      otaVersionEl = null;
+      otaStateEl = null;
+      otaCheckBtn = null;
+
+      if (activeSettingsTab === 'audio') {
+        const volLabel = panelRoot.querySelector('label[for="opt-vol"] small');
+        panelRoot.querySelector<HTMLInputElement>('#opt-sound')?.addEventListener('change', (e) => {
+          commit({ soundEnabled: (e.target as HTMLInputElement).checked });
+        });
+        panelRoot.querySelector<HTMLInputElement>('#opt-vol')?.addEventListener('input', (e) => {
+          const val = Number((e.target as HTMLInputElement).value);
+          if (volLabel) volLabel.textContent = `${Math.round(val * 100)}%`;
+          commit({ volume: val });
+        });
+        panelRoot.querySelector<HTMLInputElement>('#opt-vibe')?.addEventListener('change', (e) => {
+          commit({ vibrationEnabled: (e.target as HTMLInputElement).checked });
+        });
+      } else if (activeSettingsTab === 'graphics') {
+        panelRoot.querySelector<HTMLInputElement>('#opt-shake')?.addEventListener('change', (e) => {
+          commit({ screenShake: (e.target as HTMLInputElement).checked });
+        });
+        panelRoot.querySelector<HTMLInputElement>('#opt-reduced')?.addEventListener('change', (e) => {
+          commit({ reducedMotion: (e.target as HTMLInputElement).checked });
+        });
+        panelRoot.querySelector<HTMLInputElement>('#opt-lowfx')?.addEventListener('change', (e) => {
+          commit({ lowEffects: (e.target as HTMLInputElement).checked });
+        });
+      } else if (activeSettingsTab === 'controls') {
+        panelRoot.querySelector<HTMLInputElement>('#opt-left')?.addEventListener('change', (e) => {
+          commit({ leftHandedControls: (e.target as HTMLInputElement).checked });
+        });
+        panelRoot.querySelector('[data-action="customize-controls"]')?.addEventListener('click', () => {
+          actions.onCustomizeControls();
+        });
+      } else {
+        otaVersionEl = panelRoot.querySelector<HTMLElement>('[data-ota-version]');
+        otaStateEl = panelRoot.querySelector<HTMLElement>('[data-ota-state]');
+        otaCheckBtn = panelRoot.querySelector<HTMLButtonElement>('[data-action="ota-check"]');
+        updateOtaStrip(otaStatus);
+        otaCheckBtn?.addEventListener('click', () => {
+          actions.onCheckOtaUpdate();
+        });
+
+        const backupStatusEl = panelRoot.querySelector<HTMLElement>('[data-backup-status]');
+        const backupFileInput = panelRoot.querySelector<HTMLInputElement>('[data-backup-file]');
+        const backupDrawer = panelRoot.querySelector<HTMLElement>('[data-backup-drawer]');
+        const backupTextarea = panelRoot.querySelector<HTMLTextAreaElement>('[data-backup-textarea]');
+
+        const applyImportedJson = (text: string) => {
+          const res = importProgressBackup(text);
+          if (backupStatusEl) {
+            backupStatusEl.textContent = res.ok
+              ? 'Progress restored and settings refreshed!'
+              : res.message;
+          }
+          if (res.ok) {
+            saveSettings(res.save.settings);
+            actions.onSettingsChange(res.save.settings);
+            actions.onCosmeticsChanged();
+            backupDrawer?.classList.add('hidden');
+          }
+        };
+
+        panelRoot.querySelector('[data-action="backup-export"]')?.addEventListener('click', () => {
+          void exportProgressBackupConfirmed({
+            isNative: otaStatus.isNative,
+            nativeWriter: getNativeUpdaterBridge(),
+          }).then((res) => {
+            if (backupStatusEl) {
+              backupStatusEl.textContent = res.ok ? res.detail : res.message;
+            }
+            if (!res.ok && res.backupJson && backupDrawer && backupTextarea) {
+              backupTextarea.value = res.backupJson;
+              backupDrawer.classList.remove('hidden');
+              backupTextarea.select();
+            }
+          });
+        });
+        panelRoot.querySelector('[data-action="backup-paste-toggle"]')?.addEventListener('click', () => {
+          backupDrawer?.classList.toggle('hidden');
+          if (backupDrawer && !backupDrawer.classList.contains('hidden')) {
+            backupTextarea?.focus();
+          }
+        });
+        panelRoot.querySelector('[data-action="backup-drawer-close"]')?.addEventListener('click', () => {
+          backupDrawer?.classList.add('hidden');
+        });
+        panelRoot.querySelector('[data-action="backup-copy-text"]')?.addEventListener('click', () => {
+          if (!backupTextarea || !backupTextarea.value.trim()) {
+            if (backupStatusEl) backupStatusEl.textContent = 'Nothing to copy — tap EXPORT first.';
+            return;
+          }
+          backupTextarea.select();
+          if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+            void navigator.clipboard.writeText(backupTextarea.value).then(
+              () => { if (backupStatusEl) backupStatusEl.textContent = 'Backup copied to clipboard.'; },
+              () => { if (backupStatusEl) backupStatusEl.textContent = 'Text selected — copy manually with your device menu.'; }
+            );
+          } else {
+            if (backupStatusEl) backupStatusEl.textContent = 'Text selected — copy manually with your device menu.';
+          }
+        });
+        panelRoot.querySelector('[data-action="backup-restore-text"]')?.addEventListener('click', () => {
+          const text = backupTextarea?.value?.trim() ?? '';
+          if (!text) {
+            if (backupStatusEl) backupStatusEl.textContent = 'Paste backup JSON into the box first.';
+            return;
+          }
+          applyImportedJson(text);
+        });
+        panelRoot.querySelector('[data-action="backup-import"]')?.addEventListener('click', () => {
+          backupFileInput?.click();
+        });
+        backupFileInput?.addEventListener('change', () => {
+          const file = backupFileInput.files?.[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            const text = typeof reader.result === 'string' ? reader.result : '';
+            applyImportedJson(text);
+          };
+          reader.onerror = () => {
+            if (backupStatusEl) {
+              backupStatusEl.textContent = 'Could not read the selected backup file.';
+            }
+          };
+          reader.readAsText(file);
+          backupFileInput.value = '';
+        });
+      }
+    };
+
+    const swapPanel = (animate: boolean) => {
+      railButtons.forEach((b) => {
+        const active = b.dataset.setTab === activeSettingsTab;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+
+      const inner = document.createElement('div');
+      inner.className = animate && !isMotionReduced() ? 'set-panel-inner set-panel-enter' : 'set-panel-inner';
+      inner.innerHTML = buildPanelHtml(activeSettingsTab);
+      contentEl.innerHTML = '';
+      contentEl.appendChild(inner);
+      contentEl.scrollTop = 0;
+      bindPanelControls(inner);
+    };
+
+    swapPanel(false);
+
+    railButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.setTab as 'audio' | 'graphics' | 'controls' | 'updates';
+        if (!next || next === activeSettingsTab) return;
+        activeSettingsTab = next;
+        swapPanel(true);
+      });
     });
-    overlay.querySelector<HTMLInputElement>('#opt-vol')?.addEventListener('input', (e) => {
-      const val = Number((e.target as HTMLInputElement).value);
-      if (volLabel) volLabel.textContent = `${Math.round(val * 100)}%`;
-      commit({ volume: val });
-    });
-    overlay.querySelector<HTMLInputElement>('#opt-vibe')?.addEventListener('change', (e) => {
-      commit({ vibrationEnabled: (e.target as HTMLInputElement).checked });
-    });
-    overlay.querySelector<HTMLInputElement>('#opt-shake')?.addEventListener('change', (e) => {
-      commit({ screenShake: (e.target as HTMLInputElement).checked });
-    });
-    overlay.querySelector<HTMLInputElement>('#opt-reduced')?.addEventListener('change', (e) => {
-      commit({ reducedMotion: (e.target as HTMLInputElement).checked });
-    });
-    overlay.querySelector<HTMLInputElement>('#opt-lowfx')?.addEventListener('change', (e) => {
-      commit({ lowEffects: (e.target as HTMLInputElement).checked });
-    });
-    overlay.querySelector<HTMLInputElement>('#opt-left')?.addEventListener('change', (e) => {
-      commit({ leftHandedControls: (e.target as HTMLInputElement).checked });
+
+    overlay.querySelector('[data-action="resume-from-settings"]')?.addEventListener('click', () => {
+      settingsOrigin = 'main';
+      actions.onResume();
     });
     overlay.querySelectorAll('[data-action="back"]').forEach((el) =>
       el.addEventListener('click', () => {
