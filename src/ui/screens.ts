@@ -640,12 +640,19 @@ export function createScreens(actions: ScreensActions): ScreensView {
     lobbyFullscreenBtn = null;
     const inGame = settingsOrigin === 'paused' && lastSnapshot !== null;
 
-    const sections: Readonly<Array<{ id: 'audio' | 'graphics' | 'controls' | 'updates'; label: string }>> = [
-      { id: 'audio', label: 'AUDIO' },
-      { id: 'graphics', label: 'GRAPHICS' },
-      { id: 'controls', label: 'CONTROLS' },
-      { id: 'updates', label: 'UPDATES' },
+    const sections: Readonly<Array<{ id: 'audio' | 'graphics' | 'controls' | 'updates'; label: string; icon: string }>> = [
+      { id: 'audio', label: 'AUDIO', icon: UI_ICONS.audio(14) },
+      { id: 'graphics', label: 'GRAPHICS', icon: UI_ICONS.graphics(14) },
+      { id: 'controls', label: 'CONTROLS', icon: UI_ICONS.controls(14) },
+      { id: 'updates', label: 'UPDATES', icon: UI_ICONS.updates(14) },
     ];
+
+    const renderSwitch = (id: string, checked: boolean) => `
+      <span class="px-switch">
+        <input id="${id}" class="toggle px-switch-input" type="checkbox" ${checked ? 'checked' : ''} />
+        <span class="px-switch-track" aria-hidden="true"><span class="px-switch-thumb"></span></span>
+      </span>
+    `;
 
     const buildPanelHtml = (tab: 'audio' | 'graphics' | 'controls' | 'updates'): string => {
       const s = actions.getSettings();
@@ -653,21 +660,21 @@ export function createScreens(actions: ScreensActions): ScreensView {
       if (tab === 'audio') {
         return `
           <div class="set-panel-head">
-            <h3>AUDIO &amp; HAPTICS</h3>
+            <h3>${UI_ICONS.audio(15)}<span>AUDIO &amp; HAPTICS</span></h3>
             <p>Sound effects, master volume, and touch feedback.</p>
           </div>
           <div class="pref-list">
             <div class="pref-row">
               <label for="opt-sound">Sound Effects<small>In-game cues and impacts</small></label>
-              <input id="opt-sound" class="toggle" type="checkbox" ${s.soundEnabled ? 'checked' : ''} />
+              ${renderSwitch('opt-sound', s.soundEnabled)}
             </div>
             <div class="pref-row">
-              <label for="opt-vol">Master Volume<small>${Math.round(s.volume * 100)}%</small></label>
-              <input id="opt-vol" type="range" min="0" max="1" step="0.05" value="${s.volume}" />
+              <label for="opt-vol">Master Volume<small class="pref-vol-val">${Math.round(s.volume * 100)}%</small></label>
+              <input id="opt-vol" class="px-range" type="range" min="0" max="1" step="0.05" value="${s.volume}" />
             </div>
             <div class="pref-row">
               <label for="opt-vibe">Vibration<small>Subtle haptics on supported devices</small></label>
-              <input id="opt-vibe" class="toggle" type="checkbox" ${s.vibrationEnabled ? 'checked' : ''} />
+              ${renderSwitch('opt-vibe', s.vibrationEnabled)}
             </div>
           </div>
         `;
@@ -675,21 +682,21 @@ export function createScreens(actions: ScreensActions): ScreensView {
       if (tab === 'graphics') {
         return `
           <div class="set-panel-head">
-            <h3>GRAPHICS</h3>
+            <h3>${UI_ICONS.graphics(15)}<span>GRAPHICS</span></h3>
             <p>Visual clarity, comfort, and device performance.</p>
           </div>
           <div class="pref-list">
             <div class="pref-row">
               <label for="opt-shake">Screen Shake<small>Impact punch during collisions</small></label>
-              <input id="opt-shake" class="toggle" type="checkbox" ${s.screenShake ? 'checked' : ''} />
+              ${renderSwitch('opt-shake', s.screenShake)}
             </div>
             <div class="pref-row">
               <label for="opt-reduced">Reduced Motion<small>Calmer transitions and fewer flashes</small></label>
-              <input id="opt-reduced" class="toggle" type="checkbox" ${s.reducedMotion ? 'checked' : ''} />
+              ${renderSwitch('opt-reduced', s.reducedMotion)}
             </div>
             <div class="pref-row">
               <label for="opt-lowfx">Low Effects<small>Smoother frame rate on older devices</small></label>
-              <input id="opt-lowfx" class="toggle" type="checkbox" ${s.lowEffects ? 'checked' : ''} />
+              ${renderSwitch('opt-lowfx', s.lowEffects)}
             </div>
           </div>
         `;
@@ -697,13 +704,13 @@ export function createScreens(actions: ScreensActions): ScreensView {
       if (tab === 'controls') {
         return `
           <div class="set-panel-head">
-            <h3>CONTROLS</h3>
+            <h3>${UI_ICONS.controls(15)}<span>CONTROLS</span></h3>
             <p>Tune button placement for your hands.</p>
           </div>
           <div class="pref-list">
             <div class="pref-row">
               <label for="opt-left">Left-Handed Layout<small>Swap joystick and action buttons</small></label>
-              <input id="opt-left" class="toggle" type="checkbox" ${s.leftHandedControls ? 'checked' : ''} />
+              ${renderSwitch('opt-left', s.leftHandedControls)}
             </div>
             <div class="pref-row">
               <label>Customize Touch Controls<small>Drag, resize, and adjust button opacity</small></label>
@@ -716,7 +723,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
       }
       return `
         <div class="set-panel-head">
-          <h3>UPDATES</h3>
+          <h3>${UI_ICONS.updates(15)}<span>UPDATES</span></h3>
           <p>Current game version, update status, and save backup.</p>
         </div>
         <div class="ota-strip set-ota-card" data-ota-strip>
@@ -773,7 +780,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
                   aria-selected="${activeSettingsTab === sec.id ? 'true' : 'false'}"
                   class="set-rail-btn${activeSettingsTab === sec.id ? ' active' : ''}"
                   data-set-tab="${sec.id}"
-                >${sec.label}</button>`
+                >${sec.icon}<span>${sec.label}</span></button>`
               )
               .join('')}
           </nav>

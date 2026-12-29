@@ -19,7 +19,7 @@ import {
   updatePlayerUsername,
 } from '../game/progression/profile.ts';
 import { ACHIEVEMENTS, REWARD_CONFIG } from '../game/progression/rewardsConfig.ts';
-import { UI_ICONS } from './icons.ts';
+import { getAchievementIconSvg, getRankInsigniaSvg, UI_ICONS } from './icons.ts';
 
 export type ProfileTabId = 'overview' | 'rewards' | 'achievements' | 'history';
 
@@ -79,9 +79,9 @@ export function renderProfileScreenInto(
     if (activeTab === 'overview') {
       tabBodyHtml = `
         <div class="prof-tab-overview">
-          <div class="prof-card prof-identity" style="border-color:${banner.banner?.border ?? 'rgba(0,245,160,0.32)'};background:${banner.banner?.gradient ?? 'rgba(7,12,20,0.88)'};box-shadow:0 0 24px ${banner.banner?.glow ?? 'transparent'}">
+          <div class="prof-card prof-identity" style="border-color:${banner.banner?.border ?? 'rgba(0,229,160,0.32)'};background:${banner.banner?.gradient ?? 'rgba(16,25,36,0.92)'};box-shadow:0 0 24px ${banner.banner?.glow ?? 'transparent'}">
             <div class="prof-identity-row">
-              <div class="prof-avatar-box" style="border-color:${selectedAvatar.accent}99;background:${selectedAvatar.bg}">
+              <div class="prof-avatar-box" style="--av-accent:${selectedAvatar.accent};border-color:${selectedAvatar.accent}cc;background:${selectedAvatar.bg}">
                 ${selectedAvatar.svg}
               </div>
               <div class="prof-id-body">
@@ -98,13 +98,14 @@ export function renderProfileScreenInto(
                   <button class="sheet-action-btn accent" type="submit">SAVE</button>
                 </form>
                 <div class="prof-rank-row">
+                  <span class="prof-rank-insignia" aria-hidden="true">${getRankInsigniaSvg(rank.current.index, rank.current.accent, 28)}</span>
                   <span class="prof-rank-badge" style="color:${rank.current.accent};border-color:${rank.current.accent}66">
                     RANK ${rank.current.index} · ${escapeHtml(rank.current.name)}
                   </span>
                   <span class="prof-xp-label">${profile.xp} XP${rank.next ? ` / ${rank.next.minXp}` : ' MAX'}</span>
                 </div>
-                <div class="prof-xp-track">
-                  <div class="prof-xp-fill" style="width:${Math.round(rank.progressRatio * 100)}%;background:${rank.current.accent}"></div>
+                <div class="prof-xp-track" role="progressbar" aria-valuenow="${Math.round(rank.progressRatio * 100)}" aria-valuemin="0" aria-valuemax="100">
+                  <div class="prof-xp-fill" style="--xp-ratio:${Math.max(0.02, rank.progressRatio)};background:${rank.current.accent}"></div>
                 </div>
               </div>
             </div>
@@ -206,13 +207,13 @@ export function renderProfileScreenInto(
             ${ACHIEVEMENTS.map((ach) => {
               const unlocked = save.progression.unlockedAchievementIds.includes(ach.id);
               return `
-                <div class="prof-ach-row${unlocked ? ' unlocked' : ''}">
-                  <span class="prof-ach-ico">${unlocked ? '✓' : '·'}</span>
+                <div class="prof-ach-row${unlocked ? ' unlocked' : ' locked'}">
+                  <span class="prof-ach-ico" aria-hidden="true">${getAchievementIconSvg(ach.id, unlocked, 18)}</span>
                   <div class="prof-ach-meta">
                     <strong>${escapeHtml(ach.name)}</strong>
                     <small>${escapeHtml(ach.description)}</small>
                   </div>
-                  <span class="prof-ach-cr">+${ach.rewardChronons} CR</span>
+                  <span class="prof-ach-cr">${unlocked ? `${UI_ICONS.check(11)} ` : ''}+${ach.rewardChronons} CR</span>
                 </div>
               `;
             }).join('')}

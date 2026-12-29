@@ -285,6 +285,15 @@ export function renderStoreScreenInto(
 
       <div class="store-body" data-store-body>
         <aside class="vault-sidebar hidden" data-vault-sidebar aria-label="Active Loadout">
+          <div class="vault-live-ship" data-vault-live-ship>
+            <div class="vls-stage">
+              <canvas class="vls-canvas" width="192" height="128" data-vault-ship-canvas aria-hidden="true"></canvas>
+            </div>
+            <div class="vls-meta">
+              <span class="vls-label">ACTIVE SHIP</span>
+              <strong data-vault-ship-name>Default</strong>
+            </div>
+          </div>
           <div class="vault-sidebar-head">
             <span>LOADOUT</span>
             <button type="button" class="vault-all-btn" data-store-slot="all" data-vault-all></button>
@@ -308,7 +317,41 @@ export function renderStoreScreenInto(
   const vaultSidebarEl = container.querySelector<HTMLElement>('[data-vault-sidebar]')!;
   const vaultAllBtn = container.querySelector<HTMLButtonElement>('[data-vault-all]')!;
   const vaultListEl = container.querySelector<HTMLElement>('[data-vault-list]')!;
+  const vaultLiveShipEl = container.querySelector<HTMLElement>('[data-vault-live-ship]')!;
+  const vaultShipCanvasEl = container.querySelector<HTMLCanvasElement>('[data-vault-ship-canvas]')!;
+  const vaultShipNameEl = container.querySelector<HTMLElement>('[data-vault-ship-name]')!;
   const gridEl = container.querySelector<HTMLElement>('[data-store-grid]')!;
+
+  const triggerFx = (el: HTMLElement | null, cls: 'fx-equip' | 'fx-purchase', durationMs: number) => {
+    if (!el) return;
+    el.classList.remove('fx-equip', 'fx-purchase');
+    // Force reflow only on the single animated card so repeated equips replay cleanly.
+    void el.offsetWidth;
+    el.classList.add(cls);
+    window.setTimeout(() => el.classList.remove(cls), durationMs + 40);
+  };
+
+  const renderVaultShipPreview = (equipped: Readonly<Record<string, string>>, pulse = false) => {
+    const eqId = equipped['ship'];
+    const shipItem = COSMETIC_ITEMS.find((c) => c.id === eqId && c.ship) ?? COSMETIC_ITEMS.find((c) => c.ship);
+    if (!shipItem?.ship) return;
+    const rColor = RARITY_COLOR[shipItem.rarity];
+    vaultLiveShipEl.style.setProperty('--item-accent', shipItem.accent);
+    vaultLiveShipEl.style.setProperty('--rarity-color', rColor);
+    vaultShipNameEl.textContent = shipItem.name;
+    const ctx = vaultShipCanvasEl.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, vaultShipCanvasEl.width, vaultShipCanvasEl.height);
+      ctx.save();
+      ctx.translate(vaultShipCanvasEl.width / 2, vaultShipCanvasEl.height / 2);
+      ctx.rotate(-0.35);
+      drawShipGeometry(ctx, shipItem.ship.kind, 34, shipItem.ship.primary, shipItem.ship.core, shipItem.ship.core);
+      ctx.restore();
+    }
+    if (pulse) {
+      triggerFx(vaultLiveShipEl, 'fx-equip', 300);
+    }
+  };
 
   const updateHeaderAndTabs = (balance: number, ownedCount: number) => {
     sheetEl.classList.toggle('is-collection', mode === 'collection');
@@ -432,6 +475,7 @@ export function renderStoreScreenInto(
     const equipped = getEquippedCosmetics();
     updateHeaderAndTabs(balance, owned.size);
     renderVaultTiles(equipped);
+    renderVaultShipPreview(equipped);
     updateSlotHighlights();
     renderGrid(true);
   }
@@ -455,6 +499,7 @@ export function renderStoreScreenInto(
       updateHeaderAndTabs(balance, owned.size);
       if (mode === 'collection') {
         renderVaultTiles(equipped);
+        renderVaultShipPreview(equipped);
       }
       updateSlotHighlights();
       renderGrid(true);
@@ -530,6 +575,7 @@ export function renderStoreScreenInto(
         updateHeaderAndTabs(balance, owned.size);
         updateCardInPlace(id, owned, equipped, balance);
         updateBuyAffordability(owned, equipped, balance);
+        triggerFx(gridEl.querySelector<HTMLElement>(`.store-card[data-item-id="${CSS.escape(id)}"]`), 'fx-purchase', 600);
         showToast(`Unlocked ${res.item.name}!`, 'ok');
       } else {
         updateCardInPlace(id, owned, equipped, balance);
@@ -568,6 +614,10 @@ export function renderStoreScreenInto(
         }
         updateCardInPlace(id, owned, equipped, balance);
         updateVaultTile(item.slot, equipped);
+        if (item.slot === 'ship') {
+          renderVaultShipPreview(equipped, true);
+        }
+        triggerFx(gridEl.querySelector<HTMLElement>(`.store-card[data-item-id="${CSS.escape(id)}"]`), 'fx-equip', 300);
         showToast(`Equipped ${res.item.name}.`, 'ok');
         callbacks.onCosmeticsChanged();
       } else {

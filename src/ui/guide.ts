@@ -383,34 +383,30 @@ export function renderGuideSection(tab: GuideTabId): string {
 }
 
 export function renderGuideMarkup(activeTab: GuideTabId): string {
-  const tabs: { id: GuideTabId; label: string }[] = [
-    { id: 'basics', label: 'BASICS' },
-    { id: 'controls', label: 'CONTROLS' },
-    { id: 'abilities', label: 'ABILITIES' },
-    { id: 'anomalies', label: 'HAZARDS' },
+  const tabs: { id: GuideTabId; label: string; icon: string }[] = [
+    { id: 'basics', label: 'BASICS', icon: UI_ICONS.compass(13) },
+    { id: 'controls', label: 'CONTROLS', icon: UI_ICONS.controls(13) },
+    { id: 'abilities', label: 'ABILITIES', icon: UI_ICONS.bolt(13) },
+    { id: 'anomalies', label: 'HAZARDS', icon: UI_ICONS.warning(13) },
   ];
   const tabsHtml = tabs
     .map(
       (t) =>
-        `<button class="guide-tab${t.id === activeTab ? ' active' : ''}" type="button" role="tab" aria-selected="${t.id === activeTab}" data-guide-tab="${t.id}">${t.label}</button>`
+        `<button class="guide-tab${t.id === activeTab ? ' active' : ''}" type="button" role="tab" aria-selected="${t.id === activeTab}" data-guide-tab="${t.id}">${t.icon}<span>${t.label}</span></button>`
     )
     .join('');
 
   return `
-    <div class="blade guide-blade panel-enter">
-      <div class="blade-head guide-head">
-        <div>
-          <span class="blade-kicker">PILOT HANDBOOK</span>
+    <div class="blade guide-blade guide-compact panel-enter">
+      <div class="guide-topbar">
+        <div class="guide-brand">
           <h2>GUIDE</h2>
         </div>
-        <button class="icon-close" type="button" data-action="back" aria-label="Back">${UI_ICONS.back(18)}</button>
+        <div class="guide-tabs" role="tablist" aria-label="Guide Sections">${tabsHtml}</div>
+        <button class="icon-close guide-close-btn" type="button" data-action="back" aria-label="Back to Lobby">${UI_ICONS.back(16)}</button>
       </div>
-      <div class="guide-tabs" role="tablist" aria-label="Guide Sections">${tabsHtml}</div>
       <div class="guide-scroll" data-guide-scroll role="tabpanel">
         ${renderGuideSection(activeTab)}
-      </div>
-      <div class="guide-footer">
-        <button class="blade-cta" type="button" data-action="back">RETURN TO LOBBY</button>
       </div>
     </div>
   `;
