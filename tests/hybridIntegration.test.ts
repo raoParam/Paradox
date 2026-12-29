@@ -201,6 +201,27 @@ describe('HybridUpdateCoordinator end-to-end application update flow', () => {
     const outcome = await coord.checkForNativeUpdate({ manual: false });
     expect(outcome.status).toBe('signer_migration_required');
   });
+
+  it('prefers CORS-free native bridge fetchManifest over WebView fetch when available', async () => {
+    const nativeFetch = vi.fn().mockResolvedValue({
+      rawJson: JSON.stringify(makeManifest({ versionCode: 3 })),
+      statusCode: 200,
+    });
+    const webFetch = vi.fn();
+    const { bridge } = makeBridge({
+      fetchManifest: nativeFetch,
+    });
+    const coord = new HybridUpdateCoordinator({
+      isNative: true,
+      bridge,
+      fetchFn: webFetch as unknown as typeof fetch,
+    });
+
+    const outcome = await coord.checkForNativeUpdate({ manual: true });
+    expect(outcome.status).toBe('available');
+    expect(nativeFetch).toHaveBeenCalledTimes(1);
+    expect(webFetch).not.toHaveBeenCalled();
+  });
 });
 
 describe('confirmed backup export & strict import structure validation', () => {

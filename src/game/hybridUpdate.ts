@@ -54,6 +54,10 @@ export interface NativeUpdaterBridge {
   cancelDownload(): Promise<void>;
   installApk(options: { filePath: string }): Promise<void>;
   cleanupUpdates(): Promise<void>;
+  fetchManifest?(options: { url: string }): Promise<{
+    rawJson: string;
+    statusCode: number;
+  }>;
   saveBackupFile(options: { fileName: string; content: string }): Promise<{
     fileName: string;
     location: string;
@@ -381,12 +385,17 @@ export class HybridUpdateCoordinator {
 
     let rawManifest: unknown;
     try {
-      const resp = await this.fetchFn(this.manifestUrl, {
-        cache: 'no-store',
-        headers: { Accept: 'application/json' },
-      });
-      if (!resp.ok) return { status: 'offline' };
-      rawManifest = await resp.json();
+      if (typeof this.bridge.fetchManifest === 'function') {
+        const nativeResp = await this.bridge.fetchManifest({ url: this.manifestUrl });
+        rawManifest = JSON.parse(nativeResp.rawJson);
+      } else {
+        const resp = await this.fetchFn(this.manifestUrl, {
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        });
+        if (!resp.ok) return { status: 'offline' };
+        rawManifest = await resp.json();
+      }
     } catch {
       return { status: 'offline' };
     }

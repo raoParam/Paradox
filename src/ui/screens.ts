@@ -735,7 +735,16 @@ export function createScreens(actions: ScreensActions): ScreensView {
           <div class="set-backup-actions">
             <button class="pref-action-btn" type="button" data-action="backup-export">EXPORT</button>
             <button class="pref-action-btn" type="button" data-action="backup-import">IMPORT</button>
+            <button class="pref-action-btn" type="button" data-action="backup-paste-toggle">PASTE</button>
             <input type="file" accept="application/json,.json" class="hidden" data-backup-file />
+          </div>
+        </div>
+        <div class="set-backup-drawer hidden" data-backup-drawer>
+          <textarea class="set-backup-textarea" rows="4" spellcheck="false" placeholder="Paste PARADOX backup JSON here, or export to copy it." data-backup-textarea></textarea>
+          <div class="set-backup-drawer-actions">
+            <button class="pref-action-btn" type="button" data-action="backup-copy-text">COPY</button>
+            <button class="pref-action-btn" type="button" data-action="backup-restore-text">RESTORE</button>
+            <button class="pref-action-btn" type="button" data-action="backup-drawer-close">CLOSE</button>
           </div>
         </div>
         <p class="set-updates-note">Updates install cleanly in the background and apply the next time you open the game.</p>
@@ -808,6 +817,24 @@ export function createScreens(actions: ScreensActions): ScreensView {
 
       const backupStatusEl = overlay.querySelector<HTMLElement>('[data-backup-status]');
       const backupFileInput = overlay.querySelector<HTMLInputElement>('[data-backup-file]');
+      const backupDrawer = overlay.querySelector<HTMLElement>('[data-backup-drawer]');
+      const backupTextarea = overlay.querySelector<HTMLTextAreaElement>('[data-backup-textarea]');
+
+      const applyImportedJson = (text: string) => {
+        const res = importProgressBackup(text);
+        if (backupStatusEl) {
+          backupStatusEl.textContent = res.ok
+            ? 'Progress restored and settings refreshed!'
+            : res.message;
+        }
+        if (res.ok) {
+          saveSettings(res.save.settings);
+          actions.onSettingsChange(res.save.settings);
+          actions.onCosmeticsChanged();
+          backupDrawer?.classList.add('hidden');
+        }
+      };
+
       overlay.querySelector('[data-action="backup-export"]')?.addEventListener('click', () => {
         void exportProgressBackupConfirmed({
           isNative: otaStatus.isNative,
@@ -816,7 +843,44 @@ export function createScreens(actions: ScreensActions): ScreensView {
           if (backupStatusEl) {
             backupStatusEl.textContent = res.ok ? res.detail : res.message;
           }
+          if (!res.ok && res.backupJson && backupDrawer && backupTextarea) {
+            backupTextarea.value = res.backupJson;
+            backupDrawer.classList.remove('hidden');
+            backupTextarea.select();
+          }
         });
+      });
+      overlay.querySelector('[data-action="backup-paste-toggle"]')?.addEventListener('click', () => {
+        backupDrawer?.classList.toggle('hidden');
+        if (backupDrawer && !backupDrawer.classList.contains('hidden')) {
+          backupTextarea?.focus();
+        }
+      });
+      overlay.querySelector('[data-action="backup-drawer-close"]')?.addEventListener('click', () => {
+        backupDrawer?.classList.add('hidden');
+      });
+      overlay.querySelector('[data-action="backup-copy-text"]')?.addEventListener('click', () => {
+        if (!backupTextarea || !backupTextarea.value.trim()) {
+          if (backupStatusEl) backupStatusEl.textContent = 'Nothing to copy — tap EXPORT first.';
+          return;
+        }
+        backupTextarea.select();
+        if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+          void navigator.clipboard.writeText(backupTextarea.value).then(
+            () => { if (backupStatusEl) backupStatusEl.textContent = 'Backup copied to clipboard.'; },
+            () => { if (backupStatusEl) backupStatusEl.textContent = 'Text selected — copy manually with your device menu.'; }
+          );
+        } else {
+          if (backupStatusEl) backupStatusEl.textContent = 'Text selected — copy manually with your device menu.';
+        }
+      });
+      overlay.querySelector('[data-action="backup-restore-text"]')?.addEventListener('click', () => {
+        const text = backupTextarea?.value?.trim() ?? '';
+        if (!text) {
+          if (backupStatusEl) backupStatusEl.textContent = 'Paste backup JSON into the box first.';
+          return;
+        }
+        applyImportedJson(text);
       });
       overlay.querySelector('[data-action="backup-import"]')?.addEventListener('click', () => {
         backupFileInput?.click();
@@ -827,17 +891,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
         const reader = new FileReader();
         reader.onload = () => {
           const text = typeof reader.result === 'string' ? reader.result : '';
-          const res = importProgressBackup(text);
-          if (backupStatusEl) {
-            backupStatusEl.textContent = res.ok
-              ? 'Progress restored and settings refreshed!'
-              : res.message;
-          }
-          if (res.ok) {
-            saveSettings(res.save.settings);
-            actions.onSettingsChange(res.save.settings);
-            actions.onCosmeticsChanged();
-          }
+          applyImportedJson(text);
         };
         reader.onerror = () => {
           if (backupStatusEl) {

@@ -29,6 +29,11 @@ on:
         required: false
         default: false
         type: boolean
+      bootstrap_initial_signing:
+        description: 'Allow establishing the very first permanent release signing baseline (fails closed otherwise)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -189,11 +194,28 @@ jobs:
             exit 1
           fi
 
-          # Enforce signing certificate consistency and strictly increasing versionCode against prior published release
-          PREV_MANIFEST_URL="https://github.com/${{ github.repository }}/releases/latest/download/native-latest.json"
-          if PREV_JSON=$(curl -fsSL "$PREV_MANIFEST_URL" 2>/dev/null) && echo "$PREV_JSON" | jq -e '.versionCode and .signerSha256' >/dev/null 2>&1; then
-            PREV_CODE=$(echo "$PREV_JSON" | jq -r '.versionCode')
-            PREV_SIGNER=$(echo "$PREV_JSON" | jq -r '.signerSha256' | tr '[:upper:]' '[:lower:]')
+          # Fail-closed check for prior native releases: never silently treat errors as a first release
+          RELEASES_JSON=$(gh api "repos/${{ github.repository }}/releases?per_page=50") || {
+            echo "::error::Failed to query GitHub Releases API to verify prior signing certificate and versionCode. Failing closed."
+            exit 1
+          }
+          PREV_ASSET_URL=$(echo "$RELEASES_JSON" | jq -r '
+            [.[] | select(.tag_name | startswith("native-v")) | .assets[]? | select(.name == "native-latest.json") | .browser_download_url]
+            | first // empty
+          ')
+          if [ -n "$PREV_ASSET_URL" ]; then
+            PREV_JSON=$(curl -fsSL --retry 2 --max-time 20 "$PREV_ASSET_URL") || {
+              echo "::error::Failed to download previous native-latest.json from ${PREV_ASSET_URL}. Failing closed."
+              exit 1
+            }
+            PREV_CODE=$(echo "$PREV_JSON" | jq -er '.versionCode') || {
+              echo "::error::Previous native-latest.json is missing valid versionCode. Failing closed."
+              exit 1
+            }
+            PREV_SIGNER=$(echo "$PREV_JSON" | jq -er '.signerSha256' | tr '[:upper:]' '[:lower:]') || {
+              echo "::error::Previous native-latest.json is missing valid signerSha256. Failing closed."
+              exit 1
+            }
             echo "Previous published release: versionCode=${PREV_CODE}, signerSha256=${PREV_SIGNER}"
             if [ "$VERSION_CODE" -le "$PREV_CODE" ]; then
               echo "::error::versionCode (${VERSION_CODE}) must be strictly greater than previously published versionCode (${PREV_CODE})."
@@ -204,8 +226,11 @@ jobs:
               exit 1
             fi
             echo "Verified: strictly increasing versionCode and identical permanent signing certificate."
+          elif [ "${{ inputs.bootstrap_initial_signing }}" = "true" ]; then
+            echo "No prior native-v* release found and bootstrap_initial_signing=true — establishing initial permanent signing baseline."
           else
-            echo "No prior native-latest.json found — establishing initial permanent signing baseline."
+            echo "::error::No prior native-v* native-latest.json found. Re-run with bootstrap_initial_signing=true to explicitly establish the initial permanent signing baseline."
+            exit 1
           fi
 
           APK_SHA256=$(sha256sum "$APK_NAME" | awk '{print $1}')
