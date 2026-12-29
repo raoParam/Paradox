@@ -180,6 +180,7 @@ jobs:
       - name: Verify APK signature and generate native-latest.json
         id: manifest
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
           VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           TAG: ${{ steps.meta.outputs.tag }}
