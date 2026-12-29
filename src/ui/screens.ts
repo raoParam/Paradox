@@ -189,11 +189,18 @@ export function createScreens(actions: ScreensActions): ScreensView {
   let bootPlayed = false;
 
   const formatOtaVersion = (st: OtaStatusSnapshot): string => {
-    const buildTag = st.currentBundleId ?? st.webBuildId;
     const labelPart = st.updateLabel ? ` · ${st.updateLabel}` : '';
-    if (!st.isNative) return `WEB v${st.appVersion} · ${buildTag}${labelPart}`;
-    const nativePart = st.nativeVersionCode ? ` (APK ${st.nativeVersionCode})` : '';
-    return `v${st.appVersion}${nativePart} · ${buildTag}${labelPart}`;
+    if (!st.isNative) return `PARADOX v${st.appVersion}${labelPart}`;
+    const nativePart = st.nativeVersionCode ? ` (Build ${st.nativeVersionCode})` : '';
+    return `PARADOX v${st.appVersion}${nativePart}${labelPart}`;
+  };
+
+  const formatPlayerOtaMessage = (st: OtaStatusSnapshot): string => {
+    const msg = st.message?.trim() ?? '';
+    if (!msg || /pwa managed|bundled fallback|using bundled/i.test(msg)) {
+      return st.kind === 'offline' ? 'Offline — playing local copy' : 'Up to date';
+    }
+    return msg;
   };
 
   const otaToneClass = (kind: OtaStatusSnapshot['kind']): string => {
@@ -208,7 +215,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
   const updateOtaStrip = (st: OtaStatusSnapshot) => {
     if (!otaVersionEl || !otaStateEl) return;
     otaVersionEl.textContent = formatOtaVersion(st);
-    otaStateEl.textContent = st.message;
+    otaStateEl.textContent = formatPlayerOtaMessage(st);
     otaStateEl.className = `ota-state ${otaToneClass(st.kind)}`.trim();
     if (otaCheckBtn) {
       const busy = st.kind === 'checking' || st.kind === 'downloading';

@@ -5769,6 +5769,7 @@ input[type='range'] { width: 126px; accent-color: var(--emerald); }
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-width: thin;
   scrollbar-color: rgba(56, 189, 248, 0.28) rgba(5, 10, 18, 0.4);
 }
@@ -5778,12 +5779,14 @@ input[type='range'] { width: 126px; accent-color: var(--emerald); }
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
   gap: 12px;
   align-items: start;
+  min-width: 0;
 }
 
 .prof-overview-right {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
 }
 
 .prof-stats-compact {
@@ -5792,24 +5795,41 @@ input[type='range'] { width: 126px; accent-color: var(--emerald); }
   gap: 7px;
 }
 
+.prof-stats-compact > div {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.prof-stats-compact span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .prof-overview-meta {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   text-align: center;
+  min-width: 0;
 }
 
 .prof-overview-meta > div {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .prof-overview-meta span {
   font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   color: rgba(148, 163, 184, 0.78);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .prof-overview-meta strong {
@@ -5831,6 +5851,10 @@ input[type='range'] { width: 126px; accent-color: var(--emerald); }
 
 .prof-cr-val.lg {
   font-size: 28px;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
 }
 
 .prof-rewards-note {
@@ -6463,12 +6487,33 @@ input[type='range'] { width: 126px; accent-color: var(--emerald); }
     padding: 4px 10px;
   }
   .prof-tab-overview {
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
     gap: 8px;
   }
   .prof-stats-compact {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 5px;
+    gap: 4px;
+  }
+  .prof-stats-compact > div {
+    padding: 4px 4px;
+  }
+  .prof-stats-compact span {
+    font-size: 7.5px;
+    letter-spacing: 0.04em;
+  }
+  .prof-stats-compact strong {
+    font-size: 12px;
+  }
+  .prof-overview-meta {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+  .prof-overview-meta span {
+    font-size: 7.5px;
+    letter-spacing: 0.04em;
+  }
+  .prof-overview-meta strong {
+    font-size: 11px;
   }
   .prof-streak-tile {
     padding: 8px 4px;
