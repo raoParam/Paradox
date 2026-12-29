@@ -6680,6 +6680,16 @@ input[type='range'] { width: 126px; accent-color: var(--emerald); }
   flex-shrink: 0;
 }
 
+.set-backup-actions input[type="file"],
+.set-backup-drawer.hidden,
+.vault-sidebar.hidden {
+  display: none;
+}
+
+.set-content {
+  overflow-x: hidden;
+}
+
 .reduced-motion .ota-progress-fill.indeterminate {
   animation: none;
 }

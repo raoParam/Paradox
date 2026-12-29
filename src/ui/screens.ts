@@ -735,7 +735,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
             <button class="pref-action-btn" type="button" data-action="backup-export">EXPORT</button>
             <button class="pref-action-btn" type="button" data-action="backup-import">IMPORT</button>
             <button class="pref-action-btn" type="button" data-action="backup-paste-toggle">PASTE</button>
-            <input type="file" accept="application/json,.json" class="hidden" data-backup-file />
+            <input type="file" accept="application/json,.json" hidden data-backup-file />
           </div>
         </div>
         <div class="set-backup-drawer hidden" data-backup-drawer>
