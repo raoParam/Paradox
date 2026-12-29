@@ -1,7 +1,7 @@
 import { UI_ICONS } from './icons.ts';
 
 export const DIRECT_APK_DOWNLOAD_URL =
-  'https://github.com/raoParam/Paradox/releases/download/native-v1.1.4-b2/PARADOX-v1.1.4-b2.apk';
+  'https://github.com/raoParam/Paradox/releases/download/native-v1.1.4/PARADOX-v1.1.4-b2.apk';
 
 export interface WebApkPromptHandle {
   close: () => void;
