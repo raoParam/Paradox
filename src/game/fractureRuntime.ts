@@ -1,3 +1,4 @@
+import { queryArenaBoundary, type ArenaGeometry } from './arena.ts';
 import {
   areAnomaliesCompatible,
   type ArenaObstacle,
@@ -265,31 +266,81 @@ export class FractureRuntime {
 
   /**
    * Resolves circle collision between an entity and solid arena obstacles.
+   * When `arenaGeom` is supplied, iteratively projects against obstacles and the
+   * active arena boundary so corner/shrinking-wall interactions never push the
+   * entity outside playable containment.
    */
   public resolveObstacles(
     x: number,
     y: number,
     radius: number,
-    obstacles?: readonly ArenaObstacle[]
+    obstacles?: readonly ArenaObstacle[],
+    arenaGeom?: ArenaGeometry
   ): { x: number; y: number } {
-    if (!obstacles || obstacles.length === 0) return { x, y };
+    if (!obstacles || obstacles.length === 0) {
+      if (arenaGeom) {
+        const contact = queryArenaBoundary(arenaGeom, x, y, radius);
+        return { x: contact.closest.x, y: contact.closest.y };
+      }
+      return { x, y };
+    }
     let nx = x;
     let ny = y;
-    for (const obs of obstacles) {
-      const dx = nx - obs.x;
-      const dy = ny - obs.y;
-      const minDist = radius + obs.radius;
-      const dist = Math.hypot(dx, dy);
-      if (dist < minDist) {
-        if (dist === 0) {
-          nx += minDist;
-        } else {
-          const push = minDist - dist;
-          nx += (dx / dist) * push;
-          ny += (dy / dist) * push;
+    const maxIters = arenaGeom ? 4 : 1;
+
+    for (let iter = 0; iter < maxIters; iter++) {
+      const startX = nx;
+      const startY = ny;
+
+      for (const obs of obstacles) {
+        const dx = nx - obs.x;
+        const dy = ny - obs.y;
+        const minDist = radius + obs.radius;
+        const dist = Math.hypot(dx, dy);
+        if (dist < minDist) {
+          if (dist <= 1e-6) {
+            if (arenaGeom) {
+              // Push away from obstacle toward arena center to avoid driving into walls
+              const toCx = arenaGeom.cx - obs.x;
+              const toCy = arenaGeom.cy - obs.y;
+              const toCLen = Math.hypot(toCx, toCy);
+              if (toCLen > 1e-6) {
+                nx += (toCx / toCLen) * minDist;
+                ny += (toCy / toCLen) * minDist;
+              } else {
+                nx += minDist;
+              }
+            } else {
+              nx += minDist;
+            }
+          } else {
+            const push = minDist - dist;
+            nx += (dx / dist) * push;
+            ny += (dy / dist) * push;
+          }
         }
       }
+
+      if (arenaGeom) {
+        const contact = queryArenaBoundary(arenaGeom, nx, ny, radius);
+        if (!contact.inside) {
+          nx = contact.closest.x;
+          ny = contact.closest.y;
+        }
+      }
+
+      if (Math.hypot(nx - startX, ny - startY) < 1e-4) break;
     }
+
+    // Final hard guarantee: never return a position outside arena containment
+    if (arenaGeom) {
+      const finalContact = queryArenaBoundary(arenaGeom, nx, ny, radius);
+      if (!finalContact.inside) {
+        nx = finalContact.closest.x;
+        ny = finalContact.closest.y;
+      }
+    }
+
     return { x: nx, y: ny };
   }
 

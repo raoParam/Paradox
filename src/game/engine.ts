@@ -611,13 +611,14 @@ export class ParadoxSimulation {
     // 3. Update player movement, dash, pulse, and active ability
     const { dashTriggered, attackTriggered, abilityEvent } = this.updatePlayer(input, dt);
 
-    // Enforce solid environmental obstacle collision for player
+    // Enforce solid environmental obstacle collision clamped to active arena geometry
     if (this.level.fracture?.obstacles?.length) {
       const resolved = this.fracture.resolveObstacles(
         this.player.x,
         this.player.y,
         this.player.radius,
-        this.level.fracture.obstacles
+        this.level.fracture.obstacles,
+        this.getArenaGeometry(this.currentArenaInset)
       );
       this.player.x = resolved.x;
       this.player.y = resolved.y;
@@ -1728,7 +1729,9 @@ export class ParadoxSimulation {
     }
 
     const committed = this.replay.commitTimeline();
-    saveLastLobbyRecording(committed);
+    if (this.level.chapterId !== 'dev-arena-preview') {
+      saveLastLobbyRecording(committed);
+    }
     this.timelinesSurvived = this.timeline;
     this.score += this.level.scoring.perTimelineClear;
     this.hooks.onTimelineCleared?.({
@@ -1793,12 +1796,16 @@ export class ParadoxSimulation {
     else this.audio?.playGameOver();
 
     const stats = this.getStats();
-    const res = recordHighScore(stats, victory, {
-      levelId: this.level.id,
-      levelName: this.level.name,
-      totalTimelines: this.level.timeline.totalTimelines,
-    });
-    this.newHighScore = res.isNewBest;
+    if (this.level.chapterId === 'dev-arena-preview') {
+      this.newHighScore = false;
+    } else {
+      const res = recordHighScore(stats, victory, {
+        levelId: this.level.id,
+        levelName: this.level.name,
+        totalTimelines: this.level.timeline.totalTimelines,
+      });
+      this.newHighScore = res.isNewBest;
+    }
     this.hooks.onRunEnded?.({
       levelId: this.level.id,
       victory,

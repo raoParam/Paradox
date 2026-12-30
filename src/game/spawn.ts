@@ -89,25 +89,17 @@ export function resolveSafeSpawn(query: SpawnQuery): Vec2 {
     }
   }
 
-  // 3. Seeded random sampling strictly inside arena bounding box
-  const rng = query.rng ?? createSeededRng(query.seed ?? 0x51a7f31);
-  const spanX = Math.max(0, box.maxX - box.minX);
-  const spanY = Math.max(0, box.maxY - box.minY);
-  if (spanX > 0 && spanY > 0) {
-    for (let attempt = 0; attempt < 160; attempt++) {
-      const rx = box.minX + rng() * spanX;
-      const ry = box.minY + rng() * spanY;
-      if (isSpawnCandidateValid(rx, ry, query)) {
-        return { x: rx, y: ry };
-      }
-    }
-
-    // 4. Exhaustive coarse grid sweep (still strictly validated)
-    const gridSteps = 12;
-    for (let gy = 0; gy <= gridSteps; gy++) {
-      const py = box.minY + (spanY * gy) / gridSteps;
-      for (let gx = 0; gx <= gridSteps; gx++) {
-        const px = box.minX + (spanX * gx) / gridSteps;
+  // 3. Bounded deterministic obstacle-tangent probes (finds narrow valid pockets near walls/gaps)
+  const pad = Math.max(0, query.obstaclePadding ?? 0);
+  if (query.obstacles && query.obstacles.length > 0) {
+    const maxObstacles = Math.min(query.obstacles.length, 64);
+    for (let i = 0; i < maxObstacles; i++) {
+      const obs = query.obstacles[i];
+      const probeDist = obs.radius + entityRadius + pad + 0.05;
+      for (let d = 0; d < 8; d++) {
+        const angle = (d * Math.PI) / 4;
+        const px = obs.x + Math.cos(angle) * probeDist;
+        const py = obs.y + Math.sin(angle) * probeDist;
         if (isSpawnCandidateValid(px, py, query)) {
           return { x: px, y: py };
         }
@@ -115,7 +107,47 @@ export function resolveSafeSpawn(query: SpawnQuery): Vec2 {
     }
   }
 
+  // 4. Bounded multi-resolution deterministic grid sweep + seeded fallback strictly inside box
+  const spanX = Math.max(0, box.maxX - box.minX);
+  const spanY = Math.max(0, box.maxY - box.minY);
+  if (spanX > 0 && spanY > 0) {
+    // Stage A: coarse 12x12 grid
+    const coarseSteps = 12;
+    for (let gy = 0; gy <= coarseSteps; gy++) {
+      const py = box.minY + (spanY * gy) / coarseSteps;
+      for (let gx = 0; gx <= coarseSteps; gx++) {
+        const px = box.minX + (spanX * gx) / coarseSteps;
+        if (isSpawnCandidateValid(px, py, query)) {
+          return { x: px, y: py };
+        }
+      }
+    }
+
+    // Stage B: finer 24x24 grid skipping indices already tested in Stage A
+    const fineSteps = 24;
+    for (let gy = 0; gy <= fineSteps; gy++) {
+      const py = box.minY + (spanY * gy) / fineSteps;
+      for (let gx = 0; gx <= fineSteps; gx++) {
+        if (gx % 2 === 0 && gy % 2 === 0) continue;
+        const px = box.minX + (spanX * gx) / fineSteps;
+        if (isSpawnCandidateValid(px, py, query)) {
+          return { x: px, y: py };
+        }
+      }
+    }
+
+    // Stage C: bounded seeded random sampling for irregular pockets
+    const rng = query.rng ?? createSeededRng(query.seed ?? 0x51a7f31);
+    for (let attempt = 0; attempt < 160; attempt++) {
+      const rx = box.minX + rng() * spanX;
+      const ry = box.minY + rng() * spanY;
+      if (isSpawnCandidateValid(rx, ry, query)) {
+        return { x: rx, y: ry };
+      }
+    }
+  }
+
   throw new NoValidSpawnError(
-    `No valid spawn position found inside ${geom.shape} arena (radius=${entityRadius})`
+    `No valid spawn position found inside ${geom.shape} arena (radius=${entityRadius}, obstacles=${query.obstacles?.length ?? 0})`
   );
 }

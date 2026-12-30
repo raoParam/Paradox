@@ -19,6 +19,7 @@ import {
   type LevelConfig,
 } from '../src/game/content/levels.ts';
 import { screenToWorld, worldToScreen, type ArenaFrame } from '../src/game/renderer.ts';
+import { FractureRuntime } from '../src/game/fractureRuntime.ts';
 import { NoValidSpawnError, resolveSafeSpawn } from '../src/game/spawn.ts';
 
 describe('Phase 7.1 — Arena Geometry & Math Kernel', () => {
@@ -241,5 +242,42 @@ describe('Phase 7.1 — Arena Geometry & Math Kernel', () => {
     // Verify not all shards collapsed onto one identical point
     const unique = new Set(positions.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`));
     expect(unique.size).toBeGreaterThanOrEqual(4);
+  });
+
+  it('keeps obstacle resolution strictly inside arena containment at corners and under shrinking', () => {
+    const fracture = new FractureRuntime();
+    for (const shape of shapes) {
+      const geom = resolveArenaGeometry(
+        { shape, width: shape === 'rect' ? 960 : 860, height: shape === 'rect' ? 620 : 860, margin: 28, radius: 390 },
+        100
+      );
+      const r = 18;
+      // Place an obstacle very close to the outer right/top boundary of the shrunk arena
+      const obs = { x: geom.cx + geom.halfW - r - 4, y: geom.cy, radius: 36 };
+      // Position player between the obstacle and the wall (where un-clamped push would escape)
+      const res = fracture.resolveObstacles(obs.x + obs.radius * 0.5, obs.y, r, [obs], geom);
+      expect(containsPoint(geom, res.x, res.y, r - 1e-4)).toBe(true);
+
+      // Exact center overlap (dist === 0) must stay inside arena containment too
+      const resZero = fracture.resolveObstacles(obs.x, obs.y, r, [obs], geom);
+      expect(containsPoint(geom, resZero.x, resZero.y, r - 1e-4)).toBe(true);
+    }
+  });
+
+  it('finds a narrow valid spawn pocket via obstacle-tangent probes and stays deterministic', () => {
+    const geom = resolveArenaGeometry({ shape: 'square', width: 240, height: 240, margin: 10 });
+    // Two large obstacles almost fill the square, leaving a narrow tangent pocket near top/bottom
+    const obstacles = [
+      { x: 120 - 52, y: 120, radius: 60 },
+      { x: 120 + 52, y: 120, radius: 60 },
+    ];
+    const a = resolveSafeSpawn({ geom, entityRadius: 12, obstacles, seed: 111 });
+    const b = resolveSafeSpawn({ geom, entityRadius: 12, obstacles, seed: 999 });
+    expect(containsPoint(geom, a.x, a.y, 12)).toBe(true);
+    expect(a.x).toBeCloseTo(b.x, 6);
+    expect(a.y).toBeCloseTo(b.y, 6);
+    for (const obs of obstacles) {
+      expect(Math.hypot(a.x - obs.x, a.y - obs.y)).toBeGreaterThanOrEqual(obs.radius + 12 - 1e-4);
+    }
   });
 });

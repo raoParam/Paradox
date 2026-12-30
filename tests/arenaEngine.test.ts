@@ -136,4 +136,36 @@ describe('Phase 7.1 — Engine Integration & Replay Determinism', () => {
       expect(isDevArenaPreviewLevel(lvl)).toBe(true);
     }
   });
+
+  it('prevents dev preview runs from writing high scores or lobby recordings to localStorage', () => {
+    const store = new Map<string, string>();
+    const prevLS = (globalThis as { localStorage?: Storage }).localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => { store.set(k, v); },
+        removeItem: (k: string) => { store.delete(k); },
+        clear: () => { store.clear(); },
+        key: (i: number) => Array.from(store.keys())[i] ?? null,
+        get length() { return store.size; },
+      } as Storage,
+    });
+    try {
+      const sim = new ParadoxSimulation(undefined, { levelConfig: createDevArenaLevel('hex') });
+      sim.startNewRun(4242);
+      // Fast-forward countdown + collect nothing until timeline ends (gameover / missed_shards)
+      for (let i = 0; i < sim.ticksPerTimeline + 180 && sim.screen !== 'gameover'; i++) {
+        sim.step({ moveX: 0, moveY: 0, attackPressed: false, dashPressed: false });
+      }
+      expect(sim.screen).toBe('gameover');
+      expect(sim.newHighScore).toBe(false);
+      expect(store.size).toBe(0);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: prevLS,
+      });
+    }
+  });
 });

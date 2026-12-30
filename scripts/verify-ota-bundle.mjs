@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { listZipEntries } from './zip-util.mjs';
 
 const DEFAULT_ORIGIN = 'https://paraadox.vercel.app';
@@ -57,7 +58,11 @@ export function verifyOtaArtifacts({ manifestPath, zipPath, publicKeyPem, allowe
   return { bundleId: manifest.bundleId, sha256: actualSha, entriesCount: entries.length, sizeBytes: zipBuf.length };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isMainModule =
+  process.argv[1] !== undefined &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isMainModule) {
   const root = process.cwd();
   const otaDir = path.resolve(root, getArg('--dir', 'ota-out/ota'));
   const manifestPath = path.join(otaDir, 'latest.json');
