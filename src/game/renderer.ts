@@ -1,5 +1,6 @@
 import type { AnomalyDefinition } from './anomalies.ts';
 import { getArenaVertices, resolveArenaGeometry, type ArenaGeometry } from './arena.ts';
+import type { ResolvedObstacle } from './obstacles.ts';
 import type { CosmeticItemDef, ShipShapeMeta } from './content/cosmetics.ts';
 import { BASELINE_LEVEL_CONFIG, type ArenaThemeConfig, type LevelConfig } from './content/levels.ts';
 import type { EchoFusionTelegraph, ParadoxBossEntity } from './fractureRuntime.ts';
@@ -174,6 +175,7 @@ export interface RenderState {
   activeAnomaly: AnomalyDefinition | null;
   arenaInset: number;
   arenaLabel?: string;
+  obstacles?: readonly ResolvedObstacle[];
   timeFrozen: boolean;
   shakeX: number;
   shakeY: number;
@@ -316,7 +318,7 @@ export class ArenaRenderer {
 
     this.drawArena(ctx, state);
     this.drawAnomalyUnderlay(ctx, state);
-    this.drawObstacles(ctx);
+    this.drawObstacles(ctx, state);
     this.drawPortals(ctx, state.portalPair, state.timeSec, state.settings.reducedMotion);
     this.drawMeteors(ctx, state.meteors, state.settings.reducedMotion);
     this.drawShards(ctx, state.shards, state.timeSec, state.settings.reducedMotion);
@@ -1215,23 +1217,59 @@ export class ArenaRenderer {
     ctx.restore();
   }
 
-  private drawObstacles(ctx: CanvasRenderingContext2D): void {
-    const obstacles = this.level.fracture?.obstacles;
-    if (!obstacles || obstacles.length === 0) return;
+  private drawObstacles(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    const defs = this.level.fracture?.obstacles;
+    const resolved = state.obstacles;
+    if ((!defs || defs.length === 0) && (!resolved || resolved.length === 0)) return;
     const theme = this.getEffectiveTheme();
-    for (const obs of obstacles) {
+
+    // Subtle trajectory rails beneath moving obstacles for clear readability
+    if (defs) {
+      for (const def of defs) {
+        const m = def.motion;
+        if (!m) continue;
+        ctx.save();
+        ctx.strokeStyle = hexToRgba(def.accent ?? theme.player, 0.2);
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        if (m.type === 'linear') {
+          ctx.moveTo(def.x, def.y);
+          ctx.lineTo(m.toX, m.toY);
+        } else {
+          ctx.arc(m.centerX, m.centerY, m.orbitRadius, 0, Math.PI * 2);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    const list =
+      resolved && resolved.length > 0
+        ? resolved
+        : (defs ?? []).map((d, i) => ({
+            id: d.id ?? `obs-${i}`,
+            x: d.x,
+            y: d.y,
+            radius: d.radius,
+            moving: Boolean(d.motion),
+            accent: d.accent,
+          }));
+
+    for (const obs of list) {
+      const ringColor = obs.accent ?? (obs.moving ? '#f59e0b' : theme.player);
       ctx.save();
       ctx.beginPath();
       ctx.arc(obs.x, obs.y, obs.radius, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(15, 23, 34, 0.92)';
+      ctx.fillStyle = obs.moving ? 'rgba(24, 18, 12, 0.94)' : 'rgba(15, 23, 34, 0.92)';
       ctx.fill();
-      ctx.strokeStyle = theme.wall;
+      ctx.strokeStyle = obs.moving ? ringColor : theme.wall;
       ctx.lineWidth = 3;
       ctx.stroke();
 
       ctx.beginPath();
       ctx.arc(obs.x, obs.y, obs.radius * 0.55, 0, Math.PI * 2);
-      ctx.strokeStyle = hexToRgba(theme.player, 0.28);
+      ctx.strokeStyle = hexToRgba(ringColor, obs.moving ? 0.55 : 0.28);
       ctx.lineWidth = 1.5;
       ctx.stroke();
       ctx.restore();

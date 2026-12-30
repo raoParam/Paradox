@@ -9,6 +9,10 @@ import {
   type HexOrientation,
 } from '../arena.ts';
 import {
+  checkNavigableReachability,
+  sampleObstacleEnvelope,
+} from '../obstacles.ts';
+import {
   CLONE_PALETTE,
   GAME_CONFIG,
   type AbilityId,
@@ -280,22 +284,57 @@ export function validateLevelConfig(cfg: LevelConfig): LevelValidationResult {
     if (f.obstacles) {
       const spawnX = cfg.arena.spawnHint?.x ?? arenaGeom.cx;
       const spawnY = cfg.arena.spawnHint?.y ?? arenaGeom.cy;
+      const minGap = cfg.player.radius * 2 + 12;
+      const staticObs: { x: number; y: number; radius: number }[] = [];
+
       for (let i = 0; i < f.obstacles.length; i++) {
         const obs = f.obstacles[i];
         checkPos(`fracture.obstacles[${i}].radius`, obs.radius);
-        if (!containsPoint(arenaGeom, obs.x, obs.y, obs.radius)) {
-          errors.push(`fracture.obstacles[${i}] extends outside playable arena bounds`);
+        if (obs.motion) {
+          checkInt(`fracture.obstacles[${i}].motion.periodTicks`, obs.motion.periodTicks);
+          if (obs.motion.type === 'orbit') {
+            checkPos(`fracture.obstacles[${i}].motion.orbitRadius`, obs.motion.orbitRadius);
+          }
+          const envelope = sampleObstacleEnvelope(obs, 12);
+          for (const pt of envelope) {
+            if (!containsPoint(arenaGeom, pt.x, pt.y, obs.radius)) {
+              errors.push(`fracture.obstacles[${i}] moving path extends outside playable arena bounds`);
+              break;
+            }
+          }
+        } else {
+          staticObs.push(obs);
+          if (!containsPoint(arenaGeom, obs.x, obs.y, obs.radius)) {
+            errors.push(`fracture.obstacles[${i}] extends outside playable arena bounds`);
+          }
         }
+
         const spawnDist = Math.hypot(obs.x - spawnX, obs.y - spawnY);
         if (spawnDist < obs.radius + cfg.player.radius + 16) {
           errors.push(`fracture.obstacles[${i}] blocks player spawn point`);
         }
+
         for (let j = i + 1; j < f.obstacles.length; j++) {
           const other = f.obstacles[j];
+          if (obs.motion || other.motion) continue; // Moving pairs may cross dynamically; validated by non-lethal slide
           const pairDist = Math.hypot(obs.x - other.x, obs.y - other.y);
           if (pairDist < obs.radius + other.radius) {
             errors.push(`fracture.obstacles[${i}] overlaps fracture.obstacles[${j}]`);
+          } else if (pairDist - (obs.radius + other.radius) < minGap) {
+            errors.push(`fracture.obstacles[${i}] and fracture.obstacles[${j}] leave a gap narrower than player passage (${minGap}px)`);
           }
+        }
+      }
+
+      if (staticObs.length > 0 && errors.length === 0) {
+        const reach = checkNavigableReachability(
+          arenaGeom,
+          staticObs,
+          { x: spawnX, y: spawnY },
+          cfg.player.radius
+        );
+        if (!reach.ok) {
+          errors.push(`fracture.obstacles seal off playable arena area (reachable=${Math.round(reach.reachableRatio * 100)}%)`);
         }
       }
     }

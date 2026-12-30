@@ -56,11 +56,8 @@ export const cursedAbilityRegistry = createRegistry<CursedAbilityId, CursedAbili
   CURSED_ABILITIES
 );
 
-export interface ArenaObstacle {
-  readonly x: number;
-  readonly y: number;
-  readonly radius: number;
-}
+import type { ArenaObstacle, ObstacleMotion } from '../obstacles.ts';
+export type { ArenaObstacle, ObstacleMotion };
 
 export interface AbilityExhaustionConfig {
   readonly enabled: boolean;

@@ -29,6 +29,10 @@ import {
   validateLevelConfig,
   type LevelConfig,
 } from './content/levels.ts';
+import {
+  resolveObstaclesAtTick,
+  type ResolvedObstacle,
+} from './obstacles.ts';
 import { resolveSafeSpawn } from './spawn.ts';
 import {
   cursedAbilityRegistry,
@@ -118,6 +122,7 @@ export class ParadoxSimulation {
   public activeAnomaly: AnomalyDefinition | null = null;
   public previousAnomalyId: AnomalyId | null = null;
   public currentArenaInset = 0;
+  public resolvedObstacles: ResolvedObstacle[] = [];
   private meteorSpawnTimer = 0;
 
   // Stats & juice
@@ -608,21 +613,15 @@ export class ParadoxSimulation {
     const isFrozen = this.timeFreezeTicks > 0;
     if (this.timeFreezeTicks > 0) this.timeFreezeTicks--;
 
-    // 3. Update player movement, dash, pulse, and active ability
-    const { dashTriggered, attackTriggered, abilityEvent } = this.updatePlayer(input, dt);
+    // Resolve deterministic obstacle positions for the active tick before movement & recording
+    resolveObstaclesAtTick(
+      this.level.fracture?.obstacles,
+      this.tickInTimeline,
+      this.resolvedObstacles
+    );
 
-    // Enforce solid environmental obstacle collision clamped to active arena geometry
-    if (this.level.fracture?.obstacles?.length) {
-      const resolved = this.fracture.resolveObstacles(
-        this.player.x,
-        this.player.y,
-        this.player.radius,
-        this.level.fracture.obstacles,
-        this.getArenaGeometry(this.currentArenaInset)
-      );
-      this.player.x = resolved.x;
-      this.player.y = resolved.y;
-    }
+    // 3. Update player movement, dash, pulse, and active ability (collision resolves BEFORE replay recording)
+    const { dashTriggered, attackTriggered, abilityEvent } = this.updatePlayer(input, dt);
 
     if (this.cursedCooldownTicks > 0) this.cursedCooldownTicks--;
     if (this.fracture.cursedVulnerabilityTicks > 0) this.fracture.cursedVulnerabilityTicks--;
@@ -817,11 +816,12 @@ export class ParadoxSimulation {
       p.vx,
       p.vy,
       p.radius,
-      this.getArenaGeometry(this.currentArenaInset)
+      this.getArenaGeometry(this.currentArenaInset),
+      this.resolvedObstacles
     );
     p.x = resolved.x;
     p.y = resolved.y;
-    if (resolved.collided && this.hasAnomaly('frozen_ground')) {
+    if (resolved.collided && (this.hasAnomaly('frozen_ground') || resolved.obstacleCollided)) {
       p.vx = resolved.vx;
       p.vy = resolved.vy;
     }
@@ -878,7 +878,13 @@ export class ParadoxSimulation {
         const snap = this.playerHistory[idx];
         if (snap) {
           this.spawnBurst(p.x, p.y, '#38bdf8', 14, 190);
-          const safe = clampToArena(snap.x, snap.y, p.radius, this.currentArenaInset, this.arenaBounds);
+          const safe = this.fracture.resolveObstacles(
+            snap.x,
+            snap.y,
+            p.radius,
+            this.resolvedObstacles,
+            this.getArenaGeometry(this.currentArenaInset)
+          );
           p.x = safe.x;
           p.y = safe.y;
           p.angle = snap.angle;
@@ -921,12 +927,12 @@ export class ParadoxSimulation {
       case 'teleport': {
         const dist = def.teleportDistance ?? 215;
         this.spawnBurst(p.x, p.y, '#22d3ee', 14, 180);
-        const dest = clampToArena(
+        const dest = this.fracture.resolveObstacles(
           p.x + Math.cos(p.angle) * dist,
           p.y + Math.sin(p.angle) * dist,
           p.radius,
-          this.currentArenaInset,
-          this.arenaBounds
+          this.resolvedObstacles,
+          this.getArenaGeometry(this.currentArenaInset)
         );
         p.x = dest.x;
         p.y = dest.y;
@@ -2235,6 +2241,7 @@ export class ParadoxEngine {
         activeAnomaly: this.sim.activeAnomaly,
         arenaInset: this.sim.currentArenaInset,
         arenaLabel: this.sim.getArenaLabel(),
+        obstacles: this.sim.resolvedObstacles,
         timeFrozen: this.sim.timeFreezeTicks > 0,
         shakeX: this.sim.shakeX,
         shakeY: this.sim.shakeY,

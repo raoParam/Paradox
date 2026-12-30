@@ -6,6 +6,7 @@ import {
   type ArenaGeometry,
   type ArenaGeometryConfig,
 } from './arena.ts';
+import type { ResolvedObstacle } from './obstacles.ts';
 import { GAME_CONFIG, type Vec2 } from './types.ts';
 
 export function clamp(value: number, min: number, max: number): number {
@@ -53,12 +54,14 @@ export interface ArenaMovementResult {
   vx: number;
   vy: number;
   collided: boolean;
+  obstacleCollided: boolean;
   normal: Vec2;
 }
 
 /**
- * Radius-aware movement resolver with sub-stepped anti-tunneling and smooth
- * tangential wall sliding for square, rect, circle, and hex arenas.
+ * Radius-aware movement resolver with sub-stepped anti-tunneling, smooth
+ * tangential wall/pillar sliding, moving-obstacle interpolation, and a hard
+ * final arena containment guarantee across square, rect, circle, and hex arenas.
  */
 export function resolveArenaMovement(
   startX: number,
@@ -68,10 +71,25 @@ export function resolveArenaMovement(
   vx: number,
   vy: number,
   radius: number,
-  geom: ArenaGeometry
+  geom: ArenaGeometry,
+  obstacles?: readonly ResolvedObstacle[]
 ): ArenaMovementResult {
-  const moveDist = Math.hypot(dx, dy);
-  const maxStep = Math.max(4, radius * 0.5);
+  const hasObs = Boolean(obstacles && obstacles.length > 0);
+  let minObsR = radius;
+  let maxObsMove = 0;
+  if (hasObs && obstacles) {
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      if (o.radius < minObsR) minObsR = o.radius;
+      if (o.moving) {
+        const od = Math.hypot(o.x - o.prevX, o.y - o.prevY);
+        if (od > maxObsMove) maxObsMove = od;
+      }
+    }
+  }
+
+  const moveDist = Math.hypot(dx, dy) + maxObsMove;
+  const maxStep = Math.max(4, Math.min(radius, minObsR) * 0.5);
   const steps = moveDist > maxStep ? Math.min(24, Math.ceil(moveDist / maxStep)) : 1;
   const stepX = dx / steps;
   const stepY = dy / steps;
@@ -81,12 +99,62 @@ export function resolveArenaMovement(
   let curVx = vx;
   let curVy = vy;
   let collided = false;
+  let obstacleCollided = false;
   let lastNx = 0;
   let lastNy = -1;
 
   for (let s = 0; s < steps; s++) {
     curX += stepX;
     curY += stepY;
+
+    const t = (s + 1) / steps;
+
+    // Resolve solid static & moving obstacles before clamping to outer arena wall
+    if (hasObs && obstacles) {
+      for (let i = 0; i < obstacles.length; i++) {
+        const obs = obstacles[i];
+        const ox = obs.moving ? obs.prevX + (obs.x - obs.prevX) * t : obs.x;
+        const oy = obs.moving ? obs.prevY + (obs.y - obs.prevY) * t : obs.y;
+        const odx = curX - ox;
+        const ody = curY - oy;
+        const minDist = radius + obs.radius;
+        const dist = Math.hypot(odx, ody);
+        if (dist < minDist) {
+          collided = true;
+          obstacleCollided = true;
+          let nx: number;
+          let ny: number;
+          if (dist <= 1e-6) {
+            // Zero-distance overlap: push toward arena center to avoid driving into walls
+            const toCx = geom.cx - ox;
+            const toCy = geom.cy - oy;
+            const toCLen = Math.hypot(toCx, toCy);
+            if (toCLen > 1e-6) {
+              nx = toCx / toCLen;
+              ny = toCy / toCLen;
+            } else {
+              nx = 1;
+              ny = 0;
+            }
+            curX = ox + nx * minDist;
+            curY = oy + ny * minDist;
+          } else {
+            nx = odx / dist;
+            ny = ody / dist;
+            const push = minDist - dist;
+            curX += nx * push;
+            curY += ny * push;
+          }
+          lastNx = nx;
+          lastNy = ny;
+          const vDotN = curVx * nx + curVy * ny;
+          if (vDotN < 0) {
+            curVx -= nx * vDotN;
+            curVy -= ny * vDotN;
+          }
+        }
+      }
+    }
 
     const contact = queryArenaBoundary(geom, curX, curY, radius);
     if (!contact.inside) {
@@ -105,7 +173,49 @@ export function resolveArenaMovement(
     }
   }
 
-  // Final safety pass guarantees exact containment even at acute corners or high inset
+  // Final pinch-safe projection pass: resolve residual obstacle overlap then hard-clamp to arena
+  if (hasObs && obstacles) {
+    for (let pass = 0; pass < 2; pass++) {
+      let moved = false;
+      for (let i = 0; i < obstacles.length; i++) {
+        const obs = obstacles[i];
+        const odx = curX - obs.x;
+        const ody = curY - obs.y;
+        const minDist = radius + obs.radius;
+        const dist = Math.hypot(odx, ody);
+        if (dist < minDist) {
+          moved = true;
+          collided = true;
+          obstacleCollided = true;
+          if (dist <= 1e-6) {
+            const toCx = geom.cx - obs.x;
+            const toCy = geom.cy - obs.y;
+            const toCLen = Math.hypot(toCx, toCy);
+            const nx = toCLen > 1e-6 ? toCx / toCLen : 1;
+            const ny = toCLen > 1e-6 ? toCy / toCLen : 0;
+            curX = obs.x + nx * minDist;
+            curY = obs.y + ny * minDist;
+          } else {
+            const nx = odx / dist;
+            const ny = ody / dist;
+            curX += nx * (minDist - dist);
+            curY += ny * (minDist - dist);
+          }
+        }
+      }
+      const c = queryArenaBoundary(geom, curX, curY, radius);
+      if (!c.inside) {
+        collided = true;
+        curX = c.closest.x;
+        curY = c.closest.y;
+        lastNx = c.normal.x;
+        lastNy = c.normal.y;
+      }
+      if (!moved) break;
+    }
+  }
+
+  // Final hard safety guarantee: entity can NEVER leave active arena containment
   const finalCheck = queryArenaBoundary(geom, curX, curY, radius);
   if (!finalCheck.inside) {
     collided = true;
@@ -126,6 +236,7 @@ export function resolveArenaMovement(
     vx: curVx,
     vy: curVy,
     collided,
+    obstacleCollided,
     normal: { x: lastNx, y: lastNy },
   };
 }
