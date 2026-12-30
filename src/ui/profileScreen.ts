@@ -74,6 +74,14 @@ function formatDateGroupLabel(iso: string): string {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase();
 }
 
+function diffDaysFromKeys(prevKey: string, nextKey: string): number {
+  const [py, pm, pd] = prevKey.split('-').map(Number);
+  const [ny, nm, nd] = nextKey.split('-').map(Number);
+  const prevUtc = Date.UTC(py, pm - 1, pd);
+  const nextUtc = Date.UTC(ny, nm - 1, nd);
+  return Math.round((nextUtc - prevUtc) / 86_400_000);
+}
+
 function computeAchievementProgress(
   id: string,
   ctx: {
@@ -161,9 +169,15 @@ export function renderProfileScreenInto(
       profile.runsPlayed > 0
         ? Math.round((profile.victories / profile.runsPlayed) * 100)
         : 0;
-    const streakMod = daily.streak % REWARD_CONFIG.dailyLogin.streakDaysRequired;
-    const streakDisplay = daily.streak > 0 && streakMod === 0 ? 7 : streakMod;
+    const dl = save.progression.dailyLogin;
+    const daysSinceClaim = dl.lastClaimDateKey ? diffDaysFromKeys(dl.lastClaimDateKey, daily.dateKey) : null;
+    const streakBroken = daysSinceClaim !== null && daysSinceClaim > 1 && daily.streak > 0;
+    const activeStreak = streakBroken ? 0 : daily.streak;
+    const streakMod = activeStreak % REWARD_CONFIG.dailyLogin.streakDaysRequired;
+    const streakDisplay = activeStreak > 0 && streakMod === 0 ? 7 : streakMod;
     const nextClaimDay = streakDisplay >= 7 ? 1 : streakDisplay + 1;
+    const day7Total = REWARD_CONFIG.dailyLogin.dailyChronons + REWARD_CONFIG.dailyLogin.streakBonusChronons;
+    const nextClaimTotal = nextClaimDay === 7 ? day7Total : REWARD_CONFIG.dailyLogin.dailyChronons;
     const unlockedAchCount = save.progression.unlockedAchievementIds.length;
 
     let tabBodyHtml = '';
@@ -288,14 +302,17 @@ export function renderProfileScreenInto(
         const isReady = daily.canClaim && day === nextClaimDay;
         const isJustClaimed = justClaimedDay === day;
         const rewardVal = isGrand
-          ? REWARD_CONFIG.dailyLogin.streakBonusChronons
+          ? day7Total
           : REWARD_CONFIG.dailyLogin.dailyChronons;
+        const unitLabel = isGrand
+          ? `${REWARD_CONFIG.dailyLogin.dailyChronons} + ${REWARD_CONFIG.dailyLogin.streakBonusChronons} BONUS`
+          : 'CR';
         const stateLabel = done ? 'CLAIMED' : isReady ? 'READY' : 'LOCKED';
         return `<div class="prof-cal-card${done ? ' done' : ''}${isReady ? ' ready' : ''}${isGrand ? ' grand' : ''}${isJustClaimed ? ' claim-pop' : ''}">
           <span class="pcc-day">${isGrand ? 'DAY 7 · BONUS' : `DAY ${day}`}</span>
           <span class="pcc-icon" aria-hidden="true">${done ? UI_ICONS.check(isGrand ? 22 : 16) : isGrand ? UI_ICONS.crown(26) : UI_ICONS.shard(15)}</span>
           <strong class="pcc-val">+${rewardVal}</strong>
-          <small class="pcc-unit">${isGrand ? 'CHRONONS' : 'CR'}</small>
+          <small class="pcc-unit">${unitLabel}</small>
           <span class="pcc-state">${stateLabel}</span>
         </div>`;
       };
@@ -308,14 +325,16 @@ export function renderProfileScreenInto(
               <strong class="prof-cr-val lg">${balance.toLocaleString()} <small>CR</small></strong>
             </div>
             <div class="prb-mid">
-              <strong class="t-am">${daily.streak} DAY STREAK</strong>
+              <strong class="${streakBroken ? 't-cr' : 't-am'}">${streakBroken ? 'STREAK RESET' : `${activeStreak} DAY STREAK`}</strong>
               <small>
                 ${
                   daily.clockRollback
                     ? 'Paused — check device clock.'
-                    : daily.canClaim
-                      ? `Day ${nextClaimDay} reward is ready to collect.`
-                      : 'Return tomorrow to keep your streak alive.'
+                    : streakBroken
+                      ? `Missed a day (prev. ${daily.streak}-day streak) — claim to start Day 1.`
+                      : daily.canClaim
+                        ? `Day ${nextClaimDay} reward is ready to collect.`
+                        : 'Return tomorrow to keep your streak alive.'
                 }
               </small>
             </div>
@@ -325,7 +344,7 @@ export function renderProfileScreenInto(
               data-prof-claim
               ${daily.canClaim ? '' : 'disabled'}
             >
-              <span class="arcade-play-core">${daily.canClaim ? `CLAIM +${REWARD_CONFIG.dailyLogin.dailyChronons} CR` : 'CLAIMED TODAY'}</span>
+              <span class="arcade-play-core">${daily.canClaim ? `CLAIM +${nextClaimTotal} CR` : 'CLAIMED TODAY'}</span>
             </button>
           </div>
           ${feedbackMsg ? `<div class="prof-feedback inline">${escapeHtml(feedbackMsg)}</div>` : ''}
@@ -347,7 +366,7 @@ export function renderProfileScreenInto(
         shards: profile.totalShards,
         stuns: profile.totalStuns,
         nearMisses: profile.totalNearMisses,
-        maxStreak: Math.max(daily.streak, save.progression.dailyLogin.totalClaims),
+        maxStreak: save.progression.unlockedAchievementIds.includes('ach-streak-7') ? 7 : activeStreak,
       };
 
       tabBodyHtml = `
@@ -548,7 +567,7 @@ export function renderProfileScreenInto(
         justClaimedDay = res.streak > 0 && mod === 0 ? 7 : mod;
         feedbackMsg =
           res.streakBonusChronons > 0
-            ? `Claimed +${res.baseChronons} CR + ${res.streakBonusChronons} CR streak bonus!`
+            ? `Claimed +${res.baseChronons + res.streakBonusChronons} CR (${res.baseChronons} + ${res.streakBonusChronons} bonus)!`
             : `Claimed +${res.baseChronons} CR (Day ${res.streak}).`;
         callbacks.onBalanceChange?.();
       } else if (res.reason === 'clock_rollback') {

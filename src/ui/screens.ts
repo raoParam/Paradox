@@ -8,7 +8,7 @@ import type {
   HighScoreEntry,
   HudSnapshot,
 } from '../game/types.ts';
-import { ABILITY_ICONS, ANOMALY_ICONS, UI_ICONS } from './icons.ts';
+import { ABILITY_ICONS, ANOMALY_ICONS, UI_ICONS, getAchievementIconSvg, getRankInsigniaSvg } from './icons.ts';
 import { renderGuideMarkup, renderGuideSection, type GuideTabId } from './guide.ts';
 import { renderCampaignMapInto } from './campaignMap.ts';
 import { renderProfileScreenInto } from './profileScreen.ts';
@@ -31,7 +31,8 @@ import {
   type AtomicRunRewardSummary,
 } from '../game/progression/economy.ts';
 import { getSelectedProfileAvatar } from '../game/content/avatars.ts';
-import { computeRank, loadPlayerProfile } from '../game/progression/profile.ts';
+import { computeRank, loadClassicRecord, loadPlayerProfile } from '../game/progression/profile.ts';
+import { ACHIEVEMENTS } from '../game/progression/rewardsConfig.ts';
 import {
   exportProgressBackupConfirmed,
   importProgressBackup,
@@ -1106,80 +1107,151 @@ export function createScreens(actions: ScreensActions): ScreensView {
     const st = snap.stats;
     const activeLvl = actions.getActiveLevel();
     const nextLvl = victory && activeLvl.isCampaign ? getNextCampaignLevel(activeLvl.id) : null;
-    const reasonText = victory
-      ? `All ${snap.totalTimelines} timeline${snap.totalTimelines === 1 ? '' : 's'} cleared.`
-      : st.endReason === 'missed_shards'
-        ? `${st.shardsCollectedInTimeline}/${snap.shardsRequired} shards secured.`
-        : 'Hull breached — HP reached zero.';
-
     const reward = actions.getLastRewardSummary();
+
+    const profile = loadPlayerProfile();
+    const rank = computeRank(profile.xp);
+    const campaignSnap = activeLvl.isCampaign ? loadCampaignSnapshot() : null;
+    const levelBest = activeLvl.isCampaign
+      ? (campaignSnap?.levelRecords[activeLvl.id]?.bestScore ?? 0)
+      : loadClassicRecord().bestScore;
+    const bestScore = Math.max(st.score, levelBest);
+    const isNewBest = Boolean(st.newHighScore || reward?.isNewBestScore);
+
+    const chMatch = activeLvl.chapterId?.match(/(\d+)/);
+    const modeTag = activeLvl.isCampaign
+      ? `CAMPAIGN${chMatch ? ` · CH ${chMatch[1].padStart(2, '0')}` : ''}`
+      : activeLvl.id.startsWith('daily-')
+        ? 'DAILY CHALLENGE'
+        : activeLvl.id.startsWith('event-')
+          ? 'SEASONAL EVENT'
+          : 'CLASSIC MODE';
+
+    const reasonText = victory
+      ? `All ${snap.totalTimelines} timeline${snap.totalTimelines === 1 ? '' : 's'} cleared — echo loop stabilized.`
+      : st.endReason === 'missed_shards'
+        ? `${st.shardsCollectedInTimeline}/${snap.shardsRequired} shards secured — close run, go again.`
+        : `Hull breached on timeline ${snap.timeline}/${snap.totalTimelines} — dodge echoes and retry.`;
+
     const starsHtml =
-      activeLvl.isCampaign && victory && reward
-        ? `<div class="end-stars" aria-label="${reward.starsEarned} of 3 stars">
-            ${Array.from({ length: 3 }, (_, i) => `<span class="cmp-star${i < reward.starsEarned ? ' on' : ''}" style="--si:${i}">★</span>`).join('')}
+      activeLvl.isCampaign
+        ? `<div class="mr-stars" aria-label="${victory ? (reward?.starsEarned ?? 0) : 0} of 3 stars">
+            ${Array.from({ length: 3 }, (_, i) => {
+              const earned = victory && reward ? i < reward.starsEarned : false;
+              return `<span class="mr-star${earned ? ' on' : ''}" style="--si:${i}">${UI_ICONS.star(victory ? 26 : 20)}</span>`;
+            }).join('')}
+          </div>`
+        : '';
+
+    const unlockedAchs = (reward?.unlockedAchievementIds ?? [])
+      .map((id) => ACHIEVEMENTS.find((a) => a.id === id))
+      .filter((a): a is NonNullable<typeof a> => Boolean(a));
+
+    const rewardChipsHtml =
+      reward && reward.lineItems.length > 0
+        ? `<div class="mr-rw-chips">
+            ${reward.lineItems
+              .slice(0, 4)
+              .map(
+                (item, idx) =>
+                  `<span class="mr-rw-chip" style="--ri:${idx}">${escapeHtml(item.label)} <strong>+${item.amount}</strong></span>`
+              )
+              .join('')}
+          </div>`
+        : '';
+
+    const achHtml =
+      unlockedAchs.length > 0
+        ? `<div class="mr-ach-strip" aria-label="Achievements unlocked">
+            ${unlockedAchs
+              .slice(0, 2)
+              .map(
+                (ach) => `
+                <div class="mr-ach-pill">
+                  <span class="mr-ach-ico" aria-hidden="true">${getAchievementIconSvg(ach.id, true, 16)}</span>
+                  <span>${escapeHtml(ach.name)}</span>
+                  <strong>+${ach.rewardChronons} CR</strong>
+                </div>`
+              )
+              .join('')}
           </div>`
         : '';
 
     overlay.innerHTML = `
-      <div class="end-stage end-landscape panel-enter">
-        <div class="end-ring" aria-hidden="true"></div>
-        <div class="end-col-left">
-          <div class="end-head">
-            <span class="blade-kicker ${victory ? 't-em' : 't-cr'}">${victory ? 'STAGE CLEARED' : 'RUN ENDED'}${activeLvl.name ? ` · ${escapeHtml(activeLvl.name.toUpperCase())}` : ''}</span>
-            <h2 class="end-title">${victory ? 'VICTORY' : 'DEFEAT'}</h2>
-            ${st.newHighScore ? `<span class="new-best-pill">NEW BEST</span>` : ''}
-            <p class="blade-note">${reasonText}</p>
+      <div class="mr-stage ${victory ? 'is-win' : 'is-loss'} panel-enter" role="dialog" aria-modal="true" aria-label="${victory ? 'Mission Victory' : 'Mission Defeat'}">
+        <div class="mr-accent-bar" aria-hidden="true"></div>
+        <div class="mr-grid">
+          <div class="mr-hero">
+            <span class="mr-mode-tag">${escapeHtml(modeTag)}${activeLvl.name && !modeTag.startsWith(activeLvl.name.toUpperCase()) ? ` · ${escapeHtml(activeLvl.name.toUpperCase())}` : ''}</span>
+            <h2 class="mr-title">${victory ? 'VICTORY' : 'DEFEAT'}</h2>
+            ${starsHtml}
+            <div class="mr-score-wrap">
+              <div class="mr-score-main">
+                <strong class="mr-score-val">${st.score.toLocaleString()}</strong>
+                <span class="mr-score-lbl">SCORE</span>
+              </div>
+              ${
+                isNewBest
+                  ? `<span class="mr-pb-pill is-new">${UI_ICONS.crown(12)} NEW BEST</span>`
+                  : bestScore > 0
+                    ? `<span class="mr-pb-pill">BEST ${bestScore.toLocaleString()}</span>`
+                    : ''
+              }
+            </div>
+            <p class="mr-reason">${escapeHtml(reasonText)}</p>
           </div>
-          ${starsHtml}
-          <div class="end-score-hero">
-            <strong>${st.score}</strong>
-            <span>SCORE</span>
+
+          <div class="mr-intel">
+            <div class="mr-stats-strip">
+              <div class="mr-stat"><span>TIMELINES</span><strong>${st.timelinesSurvived}/${snap.totalTimelines}</strong></div>
+              <div class="mr-stat"><span>SHARDS</span><strong>${st.shardsCollectedTotal}</strong></div>
+              <div class="mr-stat"><span>HP LEFT</span><strong class="${st.hpRemaining > 0 ? 't-em' : 't-cr'}">${st.hpRemaining}</strong></div>
+              <div class="mr-stat"><span>NEAR MISS</span><strong>${st.nearMisses}</strong></div>
+              <div class="mr-stat"><span>MAX COMBO</span><strong class="t-am">x${Math.max(1, st.maxCombo)}</strong></div>
+              <div class="mr-stat"><span>STUNS</span><strong>${st.clonesDisabled}</strong></div>
+            </div>
+
+            ${
+              reward
+                ? `<div class="mr-prog-block">
+                    <div class="mr-rw-head">
+                      <span class="mr-rw-lbl">MISSION REWARDS</span>
+                      <strong class="mr-rw-total">${reward.totalChrononsAwarded > 0 ? `+${reward.totalChrononsAwarded.toLocaleString()} CR` : '0 CR'} <small>· ${reward.newBalance.toLocaleString()} CR</small></strong>
+                    </div>
+                    ${rewardChipsHtml}
+                    <div class="mr-xp-row">
+                      <span class="mr-rank-badge" style="color:${rank.current.accent}">
+                        ${getRankInsigniaSvg(rank.current.index, rank.current.accent, 20)}
+                        <span>RANK ${rank.current.index} · ${escapeHtml(rank.current.name)}</span>
+                      </span>
+                      <strong class="mr-xp-gain">+${reward.xpGained} XP</strong>
+                    </div>
+                    <div class="mr-xp-track" role="progressbar" aria-valuenow="${Math.round(rank.progressRatio * 100)}" aria-valuemin="0" aria-valuemax="100">
+                      <div class="mr-xp-fill" style="--xp-ratio:${Math.max(0.03, rank.progressRatio)};background:${rank.current.accent}"></div>
+                    </div>
+                  </div>`
+                : ''
+            }
+
+            ${achHtml}
           </div>
         </div>
 
-        <div class="end-col-right">
+        <div class="mr-actions">
           ${
-            reward
-              ? `<div class="end-rewards">
-                  ${reward.lineItems
-                    .map(
-                      (item, idx) =>
-                        `<div class="end-rw-row" style="--ri:${idx}"><span>${escapeHtml(item.label)}</span><strong>+${item.amount} CR</strong></div>`
-                    )
-                    .join('')}
-                  <div class="end-rw-total">
-                    <span>+${reward.xpGained} XP</span>
-                    <strong>${reward.totalChrononsAwarded > 0 ? `+${reward.totalChrononsAwarded} CR · ` : ''}${reward.newBalance.toLocaleString()} CR</strong>
-                  </div>
-                </div>`
-              : ''
+            nextLvl
+              ? `<button class="arcade-play compact mr-btn-primary" type="button" data-action="next-level">
+                  <span class="arcade-play-glow" aria-hidden="true"></span>
+                  <span class="arcade-play-core">${UI_ICONS.play(13)}<span>NEXT LEVEL</span></span>
+                </button>`
+              : `<button class="arcade-play compact mr-btn-primary" type="button" data-action="restart">
+                  <span class="arcade-play-glow" aria-hidden="true"></span>
+                  <span class="arcade-play-core">${UI_ICONS.restart(14)}<span>${victory ? 'PLAY AGAIN' : 'RETRY'}</span></span>
+                </button>`
           }
-
-          <div class="end-metrics">
-            <div><span>TIMELINES</span><strong>${st.timelinesSurvived}/${snap.totalTimelines}</strong></div>
-            <div><span>SHARDS</span><strong>${st.shardsCollectedTotal}</strong></div>
-            <div><span>HP LEFT</span><strong>${st.hpRemaining}</strong></div>
-            <div><span>NEAR MISS</span><strong>${st.nearMisses}</strong></div>
-            <div><span>COMBO</span><strong>x${Math.max(1, st.maxCombo)}</strong></div>
-            <div><span>STUNS</span><strong>${st.clonesDisabled}</strong></div>
-          </div>
-
-          <div class="blade-actions-row end-actions">
-            ${
-              nextLvl
-                ? `<button class="arcade-play compact" type="button" data-action="next-level">
-                    <span class="arcade-play-glow" aria-hidden="true"></span>
-                    <span class="arcade-play-core">${UI_ICONS.play(13)}<span>NEXT</span></span>
-                  </button>`
-                : `<button class="arcade-play compact" type="button" data-action="restart">
-                    <span class="arcade-play-glow" aria-hidden="true"></span>
-                    <span class="arcade-play-core">${UI_ICONS.restart(14)}<span>${victory ? 'AGAIN' : 'RETRY'}</span></span>
-                  </button>`
-            }
-            ${nextLvl ? `<button class="blade-cta" type="button" data-action="restart">RETRY</button>` : ''}
-            ${activeLvl.isCampaign ? `<button class="blade-cta" type="button" data-action="campaign-map">MAP</button>` : ''}
-            <button class="blade-cta" type="button" data-action="menu">LOBBY</button>
-          </div>
+          ${nextLvl ? `<button class="mr-btn" type="button" data-action="restart">${UI_ICONS.restart(13)}<span>RETRY</span></button>` : ''}
+          ${activeLvl.isCampaign ? `<button class="mr-btn" type="button" data-action="campaign-map">${UI_ICONS.compass(13)}<span>MAP</span></button>` : ''}
+          <button class="mr-btn" type="button" data-action="menu">${UI_ICONS.back(13)}<span>LOBBY</span></button>
         </div>
       </div>
     `;
