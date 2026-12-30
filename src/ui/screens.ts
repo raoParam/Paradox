@@ -31,7 +31,8 @@ import {
   type AtomicRunRewardSummary,
 } from '../game/progression/economy.ts';
 import { getSelectedProfileAvatar } from '../game/content/avatars.ts';
-import { computeRank, loadClassicRecord, loadPlayerProfile } from '../game/progression/profile.ts';
+import { computeRank, loadPlayerProfile } from '../game/progression/profile.ts';
+import { loadUnifiedSave } from '../game/persistence/schema.ts';
 import { ACHIEVEMENTS } from '../game/progression/rewardsConfig.ts';
 import {
   exportProgressBackupConfirmed,
@@ -1109,21 +1110,25 @@ export function createScreens(actions: ScreensActions): ScreensView {
     const nextLvl = victory && activeLvl.isCampaign ? getNextCampaignLevel(activeLvl.id) : null;
     const reward = actions.getLastRewardSummary();
 
+    const save = loadUnifiedSave();
     const profile = loadPlayerProfile();
     const rank = computeRank(profile.xp);
-    const campaignSnap = activeLvl.isCampaign ? loadCampaignSnapshot() : null;
     const levelBest = activeLvl.isCampaign
-      ? (campaignSnap?.levelRecords[activeLvl.id]?.bestScore ?? 0)
-      : loadClassicRecord().bestScore;
+      ? (save.progression.levelRecords[activeLvl.id]?.bestScore ?? 0)
+      : activeLvl.chapterId === 'daily-challenge'
+        ? (save.progression.dailyRecords[activeLvl.id]?.bestScore ?? 0)
+        : activeLvl.chapterId === 'seasonal-events'
+          ? (save.progression.eventRecords[activeLvl.id]?.bestScore ?? 0)
+          : save.progression.classicRecord.bestScore;
     const bestScore = Math.max(st.score, levelBest);
     const isNewBest = Boolean(st.newHighScore || reward?.isNewBestScore);
 
     const chMatch = activeLvl.chapterId?.match(/(\d+)/);
     const modeTag = activeLvl.isCampaign
       ? `CAMPAIGN${chMatch ? ` · CH ${chMatch[1].padStart(2, '0')}` : ''}`
-      : activeLvl.id.startsWith('daily-')
+      : activeLvl.chapterId === 'daily-challenge' || activeLvl.id.startsWith('daily-')
         ? 'DAILY CHALLENGE'
-        : activeLvl.id.startsWith('event-')
+        : activeLvl.chapterId === 'seasonal-events' || activeLvl.id.startsWith('event-')
           ? 'SEASONAL EVENT'
           : 'CLASSIC MODE';
 
@@ -1147,6 +1152,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
       .map((id) => ACHIEVEMENTS.find((a) => a.id === id))
       .filter((a): a is NonNullable<typeof a> => Boolean(a));
 
+    const extraRewardCount = reward ? Math.max(0, reward.lineItems.length - 4) : 0;
     const rewardChipsHtml =
       reward && reward.lineItems.length > 0
         ? `<div class="mr-rw-chips">
@@ -1157,9 +1163,11 @@ export function createScreens(actions: ScreensActions): ScreensView {
                   `<span class="mr-rw-chip" style="--ri:${idx}">${escapeHtml(item.label)} <strong>+${item.amount}</strong></span>`
               )
               .join('')}
+            ${extraRewardCount > 0 ? `<span class="mr-rw-chip more">+${extraRewardCount} more</span>` : ''}
           </div>`
         : '';
 
+    const extraAchCount = Math.max(0, unlockedAchs.length - 2);
     const achHtml =
       unlockedAchs.length > 0
         ? `<div class="mr-ach-strip" aria-label="Achievements unlocked">
@@ -1174,6 +1182,7 @@ export function createScreens(actions: ScreensActions): ScreensView {
                 </div>`
               )
               .join('')}
+            ${extraAchCount > 0 ? `<span class="mr-ach-pill more">+${extraAchCount} more</span>` : ''}
           </div>`
         : '';
 

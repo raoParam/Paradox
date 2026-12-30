@@ -194,114 +194,230 @@ function renderAmbientParticles(effect: ChapterWorldTheme['ambientEffect']): str
   }).join('');
 }
 
+function renderArenaPreviewSvg(level: LevelConfig, chOrder: number, epNum: string): string {
+  const vbW = 240;
+  const vbH = 136;
+  const pad = 12;
+  const rawW = Math.max(1, level.arena.width);
+  const rawH = Math.max(1, level.arena.height);
+  const scale = Math.min((vbW - pad * 2) / rawW, (vbH - pad * 2) / rawH);
+  const w = rawW * scale;
+  const h = rawH * scale;
+  const x = (vbW - w) * 0.5;
+  const y = (vbH - h) * 0.5;
+  const cx = vbW * 0.5;
+  const cy = vbH * 0.5;
+
+  const shardCount = Math.min(6, Math.max(1, level.timeline.shardsPerTimeline));
+  const shardDots = Array.from({ length: shardCount }, (_, i) => {
+    const angle = -Math.PI / 2 + (i / shardCount) * Math.PI * 2;
+    const rx = w * 0.31;
+    const ry = h * 0.28;
+    const sx = cx + Math.cos(angle) * rx;
+    const sy = cy + Math.sin(angle) * ry;
+    return `<polygon points="${sx.toFixed(1)},${(sy - 4.2).toFixed(1)} ${(sx + 3.6).toFixed(1)},${sy.toFixed(1)} ${sx.toFixed(1)},${(sy + 4.2).toFixed(1)} ${(sx - 3.6).toFixed(1)},${sy.toFixed(1)}" fill="${level.arena.theme.shard}" opacity="0.92"/>`;
+  }).join('');
+
+  const obstacles = (level.fracture?.obstacles ?? []).map((obs) => {
+    const ox = x + obs.x * scale;
+    const oy = y + obs.y * scale;
+    const r = Math.max(2.5, obs.radius * scale);
+    return `<circle cx="${ox.toFixed(1)}" cy="${oy.toFixed(1)}" r="${r.toFixed(1)}" fill="rgba(255,255,255,0.14)" stroke="${level.arena.theme.wall}" stroke-width="1"/>`;
+  }).join('');
+
+  const hasAnomalies = level.pools.anomalies.length > 0;
+  const primaryAnomaly = hasAnomalies ? ANOMALY_REGISTRY[level.pools.anomalies[0]] : null;
+  const isBoss = Boolean(level.fracture?.paradoxBoss);
+  const centerSigil = isBoss
+    ? `<circle cx="${cx}" cy="${cy}" r="14" fill="rgba(251,69,103,0.16)" stroke="#fb4567" stroke-width="1.4" stroke-dasharray="4 3"/>
+       <text x="${cx}" y="${cy + 4}" text-anchor="middle" fill="#fb4567" font-size="11" font-weight="700" font-family="sans-serif">♛</text>`
+    : primaryAnomaly
+      ? `<circle cx="${cx}" cy="${cy}" r="12" fill="rgba(255,255,255,0.04)" stroke="${primaryAnomaly.accent}" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.85"/>`
+      : `<circle cx="${cx}" cy="${cy}" r="10" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1" stroke-dasharray="2 3"/>`;
+
+  const shipX = cx;
+  const shipY = y + h * 0.72;
+  const ship = `<polygon points="${shipX},${shipY - 6} ${shipX + 5.5},${shipY + 5} ${shipX},${shipY + 2.5} ${shipX - 5.5},${shipY + 5}" fill="${level.arena.theme.player}"/>`;
+
+  const gridLines = `
+    <line x1="${(x + w * 0.25).toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + w * 0.25).toFixed(1)}" y2="${(y + h).toFixed(1)}" stroke="rgba(255,255,255,0.06)" stroke-width="0.7"/>
+    <line x1="${(x + w * 0.5).toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + w * 0.5).toFixed(1)}" y2="${(y + h).toFixed(1)}" stroke="rgba(255,255,255,0.08)" stroke-width="0.7"/>
+    <line x1="${(x + w * 0.75).toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + w * 0.75).toFixed(1)}" y2="${(y + h).toFixed(1)}" stroke="rgba(255,255,255,0.06)" stroke-width="0.7"/>
+    <line x1="${x.toFixed(1)}" y1="${(y + h * 0.5).toFixed(1)}" x2="${(x + w).toFixed(1)}" y2="${(y + h * 0.5).toFixed(1)}" stroke="rgba(255,255,255,0.08)" stroke-width="0.7"/>
+  `;
+
+  return `
+    <svg class="mb-arena-svg" viewBox="0 0 ${vbW} ${vbH}" role="img" aria-label="Arena layout preview for Chapter ${chOrder} Episode ${epNum}">
+      <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="6" fill="${level.arena.theme.floor}" stroke="${level.arena.theme.wall}" stroke-width="1.6"/>
+      ${gridLines}
+      ${obstacles}
+      ${centerSigil}
+      ${shardDots}
+      ${ship}
+      <text x="${(x + 6).toFixed(1)}" y="${(y + 11).toFixed(1)}" fill="rgba(245,247,250,0.52)" font-size="7.5" font-family="monospace" letter-spacing="0.8">CH ${String(chOrder).padStart(2, '0')} · EP ${epNum}</text>
+      <text x="${(x + w - 6).toFixed(1)}" y="${(y + h - 5).toFixed(1)}" text-anchor="end" fill="rgba(245,247,250,0.45)" font-size="7" font-family="monospace">T1–T${level.timeline.totalTimelines}</text>
+    </svg>
+  `;
+}
+
 function renderLevelDialog(level: LevelConfig, snap: CampaignSnapshot): string {
   const unlocked = snap.unlockedLevelIds.includes(level.id);
   const completed = snap.completedLevelIds.includes(level.id);
   const rec = snap.levelRecords[level.id];
   const orderStr = String(level.order ?? 1).padStart(2, '0');
   const ch = getChapterForLevel(level.id);
+  const chOrder = ch?.order ?? 1;
   const isBoss = Boolean(level.fracture?.paradoxBoss);
 
-  const hazardNames =
-    level.pools.anomalies.length === 0
-      ? 'None'
-      : level.pools.anomalies.length >= Object.keys(ANOMALY_REGISTRY).length
-        ? 'Rotating Hazards'
-        : level.pools.anomalies.map((id) => ANOMALY_REGISTRY[id].name).join(' · ');
-
+  const hazardDefs = level.pools.anomalies.map((id) => ANOMALY_REGISTRY[id]);
+  const allRotating = hazardDefs.length >= Object.keys(ANOMALY_REGISTRY).length;
   const fractureLabels = getFractureMechanicLabels(level.fracture);
   const nextFirstClearCr = getFirstClearReward((rec?.attempts ?? 0) + 1);
   const bestStars = rec?.bestStars ?? 0;
 
+  const twoStarHpPct = Math.round(REWARD_CONFIG.defaultStarThresholds.twoStarHpRatio * 100);
+  const threeStarHpPct = Math.round(REWARD_CONFIG.defaultStarThresholds.threeStarHpRatio * 100);
+  const threeStarCombo = REWARD_CONFIG.defaultStarThresholds.threeStarMinCombo;
+
+  const objectivesHtml = `
+    <div class="mb-obj-row${bestStars >= 1 ? ' done' : ''}">
+      <span class="mb-obj-star">${UI_ICONS.star(11)}</span>
+      <span>Clear all ${level.timeline.totalTimelines} timelines</span>
+    </div>
+    <div class="mb-obj-row${bestStars >= 2 ? ' done' : ''}">
+      <span class="mb-obj-star">${UI_ICONS.star(11)}</span>
+      <span>Finish with ≥ ${twoStarHpPct}% HP</span>
+    </div>
+    <div class="mb-obj-row${bestStars >= 3 ? ' done' : ''}">
+      <span class="mb-obj-star">${UI_ICONS.star(11)}</span>
+      <span>≥ ${threeStarHpPct}% HP &amp; ×${threeStarCombo} combo</span>
+    </div>
+  `;
+
+  const hazardsHtml =
+    hazardDefs.length === 0
+      ? `<p class="mb-haz-empty">Clean arena — stay ahead of your recorded echoes.</p>`
+      : allRotating
+        ? `<p class="mb-haz-empty">Rotating anomalies shift each timeline — adapt to changing hazards.</p>`
+        : `<div class="mb-haz-list">
+            ${hazardDefs
+              .slice(0, 3)
+              .map(
+                (h) => `<div class="mb-haz-item">
+                  <span class="mb-haz-ico" style="color:${h.accent}" aria-hidden="true">${h.icon}</span>
+                  <div class="mb-haz-copy">
+                    <strong>${escapeHtml(h.name)}</strong>
+                    <span>${escapeHtml(h.description)}</span>
+                  </div>
+                </div>`
+              )
+              .join('')}
+            ${hazardDefs.length > 3 ? `<span class="mb-haz-more">+${hazardDefs.length - 3} more rotating hazards</span>` : ''}
+          </div>`;
+
   const rewardItems: string[] = [];
   if (!completed) {
-    rewardItems.push(`<span class="cmp-rew-pill gold">FIRST CLEAR +${nextFirstClearCr} CR</span>`);
+    rewardItems.push(`<span class="mb-rew-pill gold">FIRST CLEAR <strong>+${nextFirstClearCr} CR</strong></span>`);
   }
   if (bestStars < 2) {
-    rewardItems.push(`<span class="cmp-rew-pill">2★ +${REWARD_CONFIG.starUpgradeBonus[2]} CR</span>`);
+    rewardItems.push(`<span class="mb-rew-pill">2★ BONUS <strong>+${REWARD_CONFIG.starUpgradeBonus[2]} CR</strong></span>`);
   }
   if (bestStars < 3) {
-    rewardItems.push(`<span class="cmp-rew-pill">3★ +${REWARD_CONFIG.starUpgradeBonus[3]} CR</span>`);
+    rewardItems.push(`<span class="mb-rew-pill">3★ BONUS <strong>+${REWARD_CONFIG.starUpgradeBonus[3]} CR</strong></span>`);
   }
   if (completed && bestStars >= 3) {
-    rewardItems.push(`<span class="cmp-rew-pill done">ALL REWARDS CLAIMED</span>`);
+    rewardItems.push(`<span class="mb-rew-pill done">${UI_ICONS.check(11)} ALL REWARDS CLAIMED</span>`);
   }
 
   return `
     <div class="cmp-modal-backdrop" data-cmp-modal-backdrop>
       <div
-        class="cmp-modal-card${isBoss ? ' is-boss' : ''}${unlocked ? '' : ' is-locked'}"
+        class="mb-card${isBoss ? ' is-boss' : ''}${unlocked ? '' : ' is-locked'}"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="cmp-modal-title"
+        aria-labelledby="mb-title"
         style="--lvl-accent:${level.arena.theme.player};--lvl-wall:${level.arena.theme.wall};--lvl-shard:${level.arena.theme.shard}"
       >
-        <div class="cmp-modal-head">
-          <div class="cmp-modal-kicker">
-            <span class="cmp-preview-code">${isBoss ? 'BOSS · ' : ''}STAGE ${orderStr}</span>
-            ${ch ? `<span class="cmp-modal-ch">CH ${String(ch.order).padStart(2, '0')} · ${escapeHtml(ch.name.toUpperCase())}</span>` : ''}
-          </div>
-          <button type="button" class="cmp-modal-x" data-cmp-cancel aria-label="Close">×</button>
-        </div>
+        <div class="mb-accent-bar" aria-hidden="true"></div>
 
-        <div class="cmp-modal-title-row">
-          <div>
-            <h3 id="cmp-modal-title" class="cmp-modal-title">${escapeHtml(level.name)}</h3>
-            <p class="cmp-modal-sub">${escapeHtml(level.subtitle)}</p>
+        <header class="mb-head">
+          <div class="mb-head-left">
+            <div class="mb-kicker">
+              <span class="mb-ep-tag">${isBoss ? 'BOSS · ' : ''}CH ${String(chOrder).padStart(2, '0')} · EP ${orderStr}</span>
+              ${ch ? `<span class="mb-ch-name">${escapeHtml(ch.name.toUpperCase())}</span>` : ''}
+            </div>
+            <h3 id="mb-title" class="mb-title">${escapeHtml(level.name)}</h3>
+            <p class="mb-sub">${escapeHtml(level.subtitle)}</p>
           </div>
-          <div class="cmp-modal-badges">
+          <div class="mb-head-right">
             <span class="cmp-stars-inline" aria-label="${bestStars} of 3 stars">${renderStars(bestStars)}</span>
             <span class="cmp-state-badge ${completed ? 'done' : unlocked ? 'open' : 'locked'}">
               ${completed ? 'CLEARED' : unlocked ? 'READY' : 'LOCKED'}
             </span>
+            <button type="button" class="cmp-modal-x" data-cmp-cancel aria-label="Close briefing">×</button>
           </div>
+        </header>
+
+        <div class="mb-body">
+          <aside class="mb-preview-col">
+            <div class="mb-arena-frame">
+              ${renderArenaPreviewSvg(level, chOrder, orderStr)}
+            </div>
+            <div class="mb-meta-line">
+              <div class="cmp-pips" aria-label="Difficulty ${level.difficulty ?? 1} of 5">
+                <span class="cmp-diff-lbl">DIFF</span>
+                ${renderDifficultyPips(level.difficulty ?? 1)}
+              </div>
+              <span class="mb-echo-cap">UP TO ${Math.max(0, level.timeline.totalTimelines - 1)} ${level.timeline.totalTimelines - 1 === 1 ? 'ECHO' : 'ECHOES'}</span>
+            </div>
+            <div class="mb-prev-best">
+              ${
+                rec && rec.attempts > 0
+                  ? `<div><span>BEST SCORE</span><strong>${rec.bestScore.toLocaleString()}</strong></div>
+                     <div><span>BEST TIME</span><strong>${rec.bestTimeSec !== null ? `${rec.bestTimeSec.toFixed(1)}s` : '—'}</strong></div>
+                     <div><span>RUNS</span><strong>${rec.attempts}</strong></div>`
+                  : `<span class="mb-no-best">No prior attempts — ready to deploy.</span>`
+              }
+            </div>
+          </aside>
+
+          <section class="mb-intel-col">
+            <div class="mb-req-strip">
+              <div><span>TIMELINES</span><strong>${level.timeline.totalTimelines} × ${level.timeline.durationSec}s</strong></div>
+              <div><span>SHARDS</span><strong>${level.timeline.shardsPerTimeline} / TL</strong></div>
+              <div><span>SHIP HP</span><strong>${level.player.maxHp}</strong></div>
+            </div>
+
+            <div class="mb-section">
+              <span class="mb-sec-lbl">OBJECTIVES</span>
+              <div class="mb-obj-list">${objectivesHtml}</div>
+            </div>
+
+            <div class="mb-section">
+              <span class="mb-sec-lbl">HAZARDS${fractureLabels.length > 0 ? ` · ${escapeHtml(fractureLabels.join(' · '))}` : ''}</span>
+              ${hazardsHtml}
+            </div>
+
+            <div class="mb-section mb-rewards-sec">
+              <span class="mb-sec-lbl">REWARDS</span>
+              <div class="mb-rew-list">${rewardItems.join('')}</div>
+            </div>
+          </section>
         </div>
 
-        <div class="cmp-modal-meta-row">
-          <div class="cmp-pips" aria-label="Difficulty ${level.difficulty ?? 1} of 5">
-            <span class="cmp-diff-lbl">DIFFICULTY</span>
-            ${renderDifficultyPips(level.difficulty ?? 1)}
-          </div>
-          ${
-            rec && rec.attempts > 0
-              ? `<span class="cmp-modal-best">BEST <strong>${rec.bestScore.toLocaleString()}</strong>${rec.bestTimeSec !== null ? ` · ${rec.bestTimeSec.toFixed(1)}s` : ''}</span>`
-              : ''
-          }
-        </div>
-
-        <div class="cmp-stats-grid cmp-modal-stats">
-          <div><span>TIMELINES</span><strong>${level.timeline.totalTimelines} × ${level.timeline.durationSec}s</strong></div>
-          <div><span>OBJECTIVE</span><strong>${level.timeline.shardsPerTimeline} Shards</strong></div>
-          <div><span>SHIP HP</span><strong>${level.player.maxHp} HP</strong></div>
-          <div><span>HAZARDS</span><strong>${escapeHtml(hazardNames)}</strong></div>
-        </div>
-
-        ${
-          fractureLabels.length > 0
-            ? `<div class="cmp-mechanic-chips">
-                ${fractureLabels.map((m) => `<span class="cmp-mech-chip">${escapeHtml(m)}</span>`).join('')}
-              </div>`
-            : ''
-        }
-
-        <div class="cmp-modal-rewards">
-          <span class="cmp-rew-label">REWARDS</span>
-          <div class="cmp-rew-list">${rewardItems.join('')}</div>
-        </div>
-
-        <div class="cmp-modal-actions">
-          <button class="cmp-modal-cancel-btn" type="button" data-cmp-cancel>CANCEL</button>
+        <footer class="mb-actions">
+          <button class="mb-back-btn" type="button" data-cmp-cancel>${UI_ICONS.back(13)}<span>BACK</span></button>
           ${
             unlocked
-              ? `<button class="arcade-play compact cmp-modal-play-btn" type="button" data-cmp-play="${escapeHtml(level.id)}">
+              ? `<button class="arcade-play compact mb-start-btn" type="button" data-cmp-play="${escapeHtml(level.id)}">
                   <span class="arcade-play-glow" aria-hidden="true"></span>
-                  <span class="arcade-play-core">${UI_ICONS.play(14)}<span>${completed ? 'PLAY AGAIN' : 'PLAY'}</span></span>
+                  <span class="arcade-play-core">${UI_ICONS.play(14)}<span>${completed ? 'PLAY AGAIN' : 'START MISSION'}</span></span>
                 </button>`
-              : `<button class="cmp-locked-btn" type="button" disabled>
-                  LOCKED · CLEAR STAGE ${String(Math.max(1, (level.order ?? 2) - 1)).padStart(2, '0')}
+              : `<button class="cmp-locked-btn mb-locked-btn" type="button" disabled>
+                  ${UI_ICONS.lock(12)} LOCKED · CLEAR EP ${String(Math.max(1, (level.order ?? 2) - 1)).padStart(2, '0')}
                 </button>`
           }
-        </div>
+        </footer>
       </div>
     </div>
   `;
