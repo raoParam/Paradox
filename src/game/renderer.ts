@@ -339,6 +339,7 @@ export class ArenaRenderer {
       !state.isMenuBackdrop
     ) {
       this.drawDarknessMask(ctx, state);
+      this.drawObstacleDarknessRim(ctx, state);
     }
 
     // Subtle icy blue Time Freeze overlay clipped to active arena shape
@@ -1229,9 +1230,9 @@ export class ArenaRenderer {
         const m = def.motion;
         if (!m) continue;
         ctx.save();
-        ctx.strokeStyle = hexToRgba(def.accent ?? theme.player, 0.2);
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([6, 6]);
+        ctx.strokeStyle = hexToRgba(def.accent ?? '#fbbf24', 0.34);
+        ctx.lineWidth = 2;
+        ctx.setLineDash([7, 6]);
         ctx.beginPath();
         if (m.type === 'linear') {
           ctx.moveTo(def.x, def.y);
@@ -1257,23 +1258,77 @@ export class ArenaRenderer {
           }));
 
     for (const obs of list) {
-      const ringColor = obs.accent ?? (obs.moving ? '#f59e0b' : theme.player);
+      const rimColor = obs.accent ?? (obs.moving ? '#fbbf24' : '#38bdf8');
+      const r = obs.radius;
       ctx.save();
+
+      // Contrasting solid body fill (clearly separated from dark arena floors across all themes)
       ctx.beginPath();
-      ctx.arc(obs.x, obs.y, obs.radius, 0, Math.PI * 2);
-      ctx.fillStyle = obs.moving ? 'rgba(24, 18, 12, 0.94)' : 'rgba(15, 23, 34, 0.92)';
+      ctx.arc(obs.x, obs.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = obs.moving ? '#2e2214' : '#243447';
       ctx.fill();
-      ctx.strokeStyle = obs.moving ? ringColor : theme.wall;
-      ctx.lineWidth = 3;
+
+      // Subtle inner bevel ring for crisp figure-ground depth without heavy shadowBlur
+      ctx.beginPath();
+      ctx.arc(obs.x, obs.y, Math.max(2, r - 3.5), 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(245, 247, 250, 0.2)';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
+      // Distinct neon outer boundary outline matching exact collision radius
+      ctx.beginPath();
+      ctx.arc(obs.x, obs.y, r, 0, Math.PI * 2);
+      ctx.strokeStyle = rimColor;
+      ctx.lineWidth = obs.moving ? 3 : 2.75;
+      ctx.stroke();
+
+      // Inner structural core + cardinal ticks for instant mobile readability
+      const innerR = r * 0.48;
+      ctx.beginPath();
+      ctx.arc(obs.x, obs.y, innerR, 0, Math.PI * 2);
+      ctx.fillStyle = hexToRgba(rimColor, obs.moving ? 0.28 : 0.16);
+      ctx.fill();
+      ctx.strokeStyle = hexToRgba(rimColor, obs.moving ? 0.85 : 0.65);
+      ctx.lineWidth = 1.5;
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(obs.x, obs.y, obs.radius * 0.55, 0, Math.PI * 2);
-      ctx.strokeStyle = hexToRgba(ringColor, obs.moving ? 0.55 : 0.28);
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      ctx.strokeStyle = hexToRgba('#f5f7fa', obs.moving ? 0.55 : 0.35);
+      ctx.lineWidth = 1.4;
+      const t0 = innerR + 1;
+      const t1 = r - 2.5;
+      if (t1 > t0) {
+        ctx.moveTo(obs.x - t1, obs.y); ctx.lineTo(obs.x - t0, obs.y);
+        ctx.moveTo(obs.x + t0, obs.y); ctx.lineTo(obs.x + t1, obs.y);
+        ctx.moveTo(obs.x, obs.y - t1); ctx.lineTo(obs.x, obs.y - t0);
+        ctx.moveTo(obs.x, obs.y + t0); ctx.lineTo(obs.x, obs.y + t1);
+        ctx.stroke();
+      }
+
+      // Theme-neutral center dot
+      ctx.beginPath();
+      ctx.arc(obs.x, obs.y, Math.max(2, r * 0.12), 0, Math.PI * 2);
+      ctx.fillStyle = obs.moving ? rimColor : hexToRgba(theme.player, 0.85);
+      ctx.fill();
+
       ctx.restore();
     }
+  }
+
+  /** Lightweight silhouette outline drawn over the Darkness mask so solid obstacles remain legible. */
+  private drawObstacleDarknessRim(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    const resolved = state.obstacles;
+    if (!resolved || resolved.length === 0) return;
+    ctx.save();
+    for (const obs of resolved) {
+      const rimColor = obs.accent ?? (obs.moving ? '#fbbf24' : '#38bdf8');
+      ctx.beginPath();
+      ctx.arc(obs.x, obs.y, obs.radius, 0, Math.PI * 2);
+      ctx.strokeStyle = hexToRgba(rimColor, obs.moving ? 0.6 : 0.42);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   private drawFusionTelegraph(

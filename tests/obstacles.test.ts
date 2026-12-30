@@ -94,4 +94,42 @@ describe('Phase 7.2 — Obstacle Motion & Validation', () => {
     expect(res.ok).toBe(false);
     expect(res.reachableRatio).toBeLessThan(0.75);
   });
+
+  it('rejects targets snapped across solid walls or sitting inside obstacles', () => {
+    const geom = resolveArenaGeometry({ shape: 'square', width: 500, height: 500, margin: 20 });
+    const blocker = [{ x: 250, y: 250, radius: 55 }];
+    // Target inside blocker must be reported unreachable (never snapped out across wall)
+    const insideTarget = checkNavigableReachability(
+      geom,
+      blocker,
+      { x: 100, y: 100 },
+      18,
+      [{ x: 250, y: 250 }]
+    );
+    expect(insideTarget.ok).toBe(false);
+    expect(insideTarget.unreachableTargets).toBe(1);
+
+    // Spawn inside blocker must fail reachability explicitly
+    const blockedSpawn = checkNavigableReachability(geom, blocker, { x: 250, y: 250 }, 18);
+    expect(blockedSpawn.ok).toBe(false);
+  });
+
+  it('blocks BFS edge traversal when a thin obstacle lies strictly between adjacent grid nodes', () => {
+    const geom = resolveArenaGeometry({ shape: 'square', width: 500, height: 500, margin: 20 });
+    // Vertical row of closely spaced small pillars between left and right halves
+    const thinWall = Array.from({ length: 19 }, (_, i) => ({
+      x: 250,
+      y: 44 + i * 23,
+      radius: 10,
+    }));
+    const res = checkNavigableReachability(
+      geom,
+      thinWall,
+      { x: 120, y: 250 },
+      18,
+      [{ x: 380, y: 250 }]
+    );
+    expect(res.ok).toBe(false);
+    expect(res.unreachableTargets).toBe(1);
+  });
 });

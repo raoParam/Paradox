@@ -183,6 +183,28 @@ export function checkNavigableReachability(
     return true;
   };
 
+  const isSegmentClear = (ax: number, ay: number, bx: number, by: number): boolean => {
+    const abx = bx - ax;
+    const aby = by - ay;
+    const lenSq = abx * abx + aby * aby;
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      const minD = o.radius + entityRadius;
+      let t = 0;
+      if (lenSq > 1e-6) {
+        t = ((o.x - ax) * abx + (o.y - ay) * aby) / lenSq;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+      }
+      const px = ax + abx * t;
+      const py = ay + aby * t;
+      const dx = o.x - px;
+      const dy = o.y - py;
+      if (dx * dx + dy * dy < minD * minD) return false;
+    }
+    return true;
+  };
+
   for (let r = 0; r < rows; r++) {
     const y = box.minY + r * stepY;
     for (let c = 0; c < cols; c++) {
@@ -198,7 +220,10 @@ export function checkNavigableReachability(
     return { ok: false, reachableRatio: 0, unreachableTargets: targetPoints.length };
   }
 
-  const nearestOpenIndex = (tx: number, ty: number): number => {
+  // Only snap to a grid node that has direct unobstructed line-of-sight
+  // so targets/spawns can never bridge across a solid obstacle wall.
+  const nearestVisibleOpenIndex = (tx: number, ty: number): number => {
+    if (!isClear(tx, ty)) return -1;
     let bestIdx = -1;
     let bestDistSq = Infinity;
     for (let r = 0; r < rows; r++) {
@@ -208,16 +233,16 @@ export function checkNavigableReachability(
         if (!open[idx]) continue;
         const x = box.minX + c * stepX;
         const dSq = (x - tx) * (x - tx) + (y - ty) * (y - ty);
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
-          bestIdx = idx;
-        }
+        if (dSq >= bestDistSq) continue;
+        if (!isSegmentClear(tx, ty, x, y)) continue;
+        bestDistSq = dSq;
+        bestIdx = idx;
       }
     }
     return bestIdx;
   };
 
-  const startIdx = nearestOpenIndex(spawn.x, spawn.y);
+  const startIdx = nearestVisibleOpenIndex(spawn.x, spawn.y);
   if (startIdx < 0) {
     return { ok: false, reachableRatio: 0, unreachableTargets: targetPoints.length };
   }
@@ -232,20 +257,23 @@ export function checkNavigableReachability(
     const cur = queue[head++];
     const r = Math.floor(cur / cols);
     const c = cur % cols;
-    // 4-connected neighbors prevent diagonal clipping through narrow pinches
-    if (c > 0 && open[cur - 1] && !visited[cur - 1]) {
+    const cx = box.minX + c * stepX;
+    const cy = box.minY + r * stepY;
+
+    // 4-connected neighbors with edge-segment collision check (prevents tunneling through thin walls)
+    if (c > 0 && open[cur - 1] && !visited[cur - 1] && isSegmentClear(cx, cy, cx - stepX, cy)) {
       visited[cur - 1] = 1;
       queue[tail++] = cur - 1;
     }
-    if (c + 1 < cols && open[cur + 1] && !visited[cur + 1]) {
+    if (c + 1 < cols && open[cur + 1] && !visited[cur + 1] && isSegmentClear(cx, cy, cx + stepX, cy)) {
       visited[cur + 1] = 1;
       queue[tail++] = cur + 1;
     }
-    if (r > 0 && open[cur - cols] && !visited[cur - cols]) {
+    if (r > 0 && open[cur - cols] && !visited[cur - cols] && isSegmentClear(cx, cy, cx, cy - stepY)) {
       visited[cur - cols] = 1;
       queue[tail++] = cur - cols;
     }
-    if (r + 1 < rows && open[cur + cols] && !visited[cur + cols]) {
+    if (r + 1 < rows && open[cur + cols] && !visited[cur + cols] && isSegmentClear(cx, cy, cx, cy + stepY)) {
       visited[cur + cols] = 1;
       queue[tail++] = cur + cols;
     }
@@ -254,7 +282,7 @@ export function checkNavigableReachability(
   const reachableRatio = tail / openCount;
   let unreachableTargets = 0;
   for (const tp of targetPoints) {
-    const tIdx = nearestOpenIndex(tp.x, tp.y);
+    const tIdx = nearestVisibleOpenIndex(tp.x, tp.y);
     if (tIdx < 0 || !visited[tIdx]) unreachableTargets++;
   }
 
