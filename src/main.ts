@@ -21,6 +21,8 @@ import {
   applyRunCompletionAtomic,
   type AtomicRunRewardSummary,
 } from './game/progression/economy.ts';
+import { loadPlayerProfile } from './game/progression/profile.ts';
+import { buildRunCelebrations, progressionCelebrations } from './ui/celebrations.ts';
 import {
   claimDailyChallengeReward,
   generateDailyChallenge,
@@ -169,6 +171,9 @@ const engine = new ParadoxEngine(
     },
     onScreenChange: (screen, snap) => {
       screens.showScreen(screen, snap);
+      if (screen !== 'playing') {
+        progressionCelebrations.flushPending();
+      }
       controls.setVisible(screen === 'playing');
       if (screen === 'menu') {
         if (!document.hidden && !hudEditor?.isOpen()) lobbyDemo.start();
@@ -185,6 +190,7 @@ const engine = new ParadoxEngine(
     onRunStarted: ({ levelId, seed }) => {
       activeRunId = `${levelId}-${Date.now()}-${seed}`;
       lastRewardSummary = null;
+      progressionCelebrations.dismissAll();
       if (engine.getLevel().isCampaign) {
         recordCampaignAttempt(levelId);
       }
@@ -192,7 +198,9 @@ const engine = new ParadoxEngine(
     onRunEnded: ({ victory, stats }) => {
       const level = engine.getLevel();
       const runId = activeRunId || `${level.id}-${Date.now()}`;
+      const xpBefore = loadPlayerProfile().xp;
       let summary = applyRunCompletionAtomic(runId, level, stats, victory);
+      let unlockedCosmeticIds: string[] = [];
       if (victory && level.chapterId === 'daily-challenge') {
         const target = activeDailyChallenge && activeDailyChallenge.levelConfig.id === level.id
           ? activeDailyChallenge
@@ -217,6 +225,9 @@ const engine = new ParadoxEngine(
       }
       if (level.chapterId === 'seasonal-events') {
         const evRes = recordSeasonalEventCompletion(level.id, victory);
+        if (evRes.unlockedCosmeticIds.length > 0) {
+          unlockedCosmeticIds = [...evRes.unlockedCosmeticIds];
+        }
         if (evRes.chrononsAwarded > 0 || evRes.unlockedCosmeticIds.length > 0) {
           summary = {
             ...summary,
@@ -236,9 +247,25 @@ const engine = new ParadoxEngine(
         }
       }
       lastRewardSummary = summary;
+      const xpAfter = loadPlayerProfile().xp;
+      const celebrations = buildRunCelebrations({
+        runId: summary.runId,
+        duplicate: summary.duplicate,
+        persisted: summary.persisted,
+        xpBefore,
+        xpAfter,
+        unlockedAchievementIds: summary.unlockedAchievementIds,
+        claimedMilestoneIds: summary.claimedMilestoneIds,
+        unlockedCosmeticIds,
+      });
+      if (celebrations.length > 0) {
+        progressionCelebrations.enqueue(celebrations);
+      }
     },
   }
 );
+
+progressionCelebrations.setGameplayGuard(() => engine.sim.screen === 'playing');
 
 const otaManager = createAppOtaManager(
   () => engine.sim.screen,

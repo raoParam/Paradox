@@ -277,7 +277,10 @@ function renderLevelDialog(level: LevelConfig, snap: CampaignSnapshot): string {
 
   const twoStarHpPct = Math.round(REWARD_CONFIG.defaultStarThresholds.twoStarHpRatio * 100);
   const threeStarHpPct = Math.round(REWARD_CONFIG.defaultStarThresholds.threeStarHpRatio * 100);
-  const threeStarCombo = REWARD_CONFIG.defaultStarThresholds.threeStarMinCombo;
+  const threeStarCombo = Math.min(
+    REWARD_CONFIG.defaultStarThresholds.threeStarMinCombo,
+    level.timeline.shardsPerTimeline
+  );
 
   const objectivesHtml = `
     <div class="mb-obj-row${bestStars >= 1 ? ' done' : ''}">

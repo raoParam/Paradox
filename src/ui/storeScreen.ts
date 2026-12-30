@@ -12,6 +12,7 @@ import {
 import { getChrononBalance } from '../game/progression/economy.ts';
 import { drawShipGeometry } from '../game/renderer.ts';
 import { UI_ICONS } from './icons.ts';
+import { buildCosmeticCelebration, progressionCelebrations } from './celebrations.ts';
 
 function escapeHtml(str: string): string {
   return str.replace(/[&<>"']/g, (ch) => {
@@ -577,6 +578,7 @@ export function renderStoreScreenInto(
         updateBuyAffordability(owned, equipped, balance);
         triggerFx(gridEl.querySelector<HTMLElement>(`.store-card[data-item-id="${CSS.escape(id)}"]`), 'fx-purchase', 600);
         showToast(`Unlocked ${res.item.name}!`, 'ok');
+        progressionCelebrations.enqueue([buildCosmeticCelebration(res.item)]);
       } else {
         updateCardInPlace(id, owned, equipped, balance);
         const msg =

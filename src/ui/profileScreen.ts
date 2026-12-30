@@ -25,6 +25,7 @@ import {
 } from '../game/progression/profile.ts';
 import { ACHIEVEMENTS, REWARD_CONFIG } from '../game/progression/rewardsConfig.ts';
 import { getAchievementIconSvg, getRankInsigniaSvg, UI_ICONS } from './icons.ts';
+import { buildAchievementCelebration, progressionCelebrations, type CelebrationItem } from './celebrations.ts';
 
 export type ProfileTabId = 'overview' | 'rewards' | 'achievements' | 'history';
 type HistoryFilterId = 'all' | 'earned' | 'spent';
@@ -569,6 +570,12 @@ export function renderProfileScreenInto(
           res.streakBonusChronons > 0
             ? `Claimed +${res.baseChronons + res.streakBonusChronons} CR (${res.baseChronons} + ${res.streakBonusChronons} bonus)!`
             : `Claimed +${res.baseChronons} CR (Day ${res.streak}).`;
+        if (res.unlockedAchievementIds.length > 0) {
+          const items = res.unlockedAchievementIds
+            .map((achId) => buildAchievementCelebration(achId, `daily-ach-${res.dateKey}-${achId}`))
+            .filter((item): item is CelebrationItem => item !== null);
+          if (items.length > 0) progressionCelebrations.enqueue(items);
+        }
         callbacks.onBalanceChange?.();
       } else if (res.reason === 'clock_rollback') {
         feedbackMsg = 'Daily reward paused — check device clock.';
