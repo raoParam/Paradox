@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { getAnomalyDefinition } from '../src/game/anomalies.ts';
 import { containsPoint } from '../src/game/arena.ts';
 import { getLevelById } from '../src/game/content/campaign.ts';
-import { BASELINE_LEVEL_CONFIG, type LevelConfig } from '../src/game/content/levels.ts';
+import { BASELINE_LEVEL_CONFIG, validateLevelConfig, type LevelConfig } from '../src/game/content/levels.ts';
 import { ParadoxSimulation } from '../src/game/engine.ts';
+import { createDevArenaLevel, isDevArenaPreviewLevel } from '../src/ui/devArenaSelector.ts';
 
 function makeShapedLevel(shape: 'square' | 'rect' | 'circle' | 'hex', extra: Partial<LevelConfig['arena']> = {}): LevelConfig {
   return {
@@ -83,6 +85,55 @@ describe('Phase 7.1 — Engine Integration & Replay Determinism', () => {
     for (let i = 0; i < a.length; i++) {
       expect(a[i][0]).toBeCloseTo(b[i][0], 6);
       expect(a[i][1]).toBeCloseTo(b[i][1], 6);
+    }
+  });
+
+  it('clamps glitch_portals warp destination inside shrinking_arena boundary across all shapes', () => {
+    for (const shape of ['square', 'rect', 'circle', 'hex'] as const) {
+      const sim = new ParadoxSimulation(undefined, { levelConfig: makeShapedLevel(shape) });
+      sim.startNewRun(2026);
+      for (let i = 0; i < 120; i++) {
+        sim.step({ moveX: 0, moveY: 0, attackPressed: false, dashPressed: false });
+      }
+      sim.activeAnomaly = getAnomalyDefinition('shrinking_arena');
+      sim.secondaryAnomaly = getAnomalyDefinition('glitch_portals');
+      sim.currentArenaInset = 95;
+      const outer = sim.getArenaGeometry(0);
+      sim.portalPair = {
+        a: { x: sim.player.x, y: sim.player.y },
+        b: { x: outer.cx + outer.halfW - 10, y: outer.cy },
+        radius: 32,
+        cooldownTicks: 0,
+      };
+      sim.step({ moveX: 0, moveY: 0, attackPressed: false, dashPressed: false });
+      expect(
+        containsPoint(sim.getArenaGeometry(sim.currentArenaInset), sim.player.x, sim.player.y, sim.player.radius - 0.01)
+      ).toBe(true);
+    }
+  });
+
+  it('pulls toward arena geometric center under black_hole even when spawnHint is offset', () => {
+    const lvl = makeShapedLevel('circle', { spawnHint: { x: 240, y: 430 } });
+    const sim = new ParadoxSimulation(undefined, { levelConfig: lvl });
+    sim.startNewRun(5150);
+    for (let i = 0; i < 120; i++) {
+      sim.step({ moveX: 0, moveY: 0, attackPressed: false, dashPressed: false });
+    }
+    sim.activeAnomaly = getAnomalyDefinition('black_hole');
+    const geom = sim.getArenaGeometry();
+    sim.player.x = geom.cx + 180;
+    sim.player.y = geom.cy;
+    const startX = sim.player.x;
+    sim.step({ moveX: 0, moveY: 0, attackPressed: false, dashPressed: false });
+    expect(sim.player.x).toBeLessThan(startX);
+  });
+
+  it('validates all four dev preview arena levels and marks them non-campaign', () => {
+    for (const shape of ['square', 'rect', 'circle', 'hex'] as const) {
+      const lvl = createDevArenaLevel(shape);
+      expect(validateLevelConfig(lvl).ok).toBe(true);
+      expect(lvl.isCampaign).toBe(false);
+      expect(isDevArenaPreviewLevel(lvl)).toBe(true);
     }
   });
 });

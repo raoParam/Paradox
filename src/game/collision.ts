@@ -276,6 +276,7 @@ export function generateReachableShardPositions(
 
     if (!placed) {
       let foundFallback: Vec2 | null = null;
+      // Pass 1: strict full shardMargin, obstacle clearance, and spacing from placed shards
       for (let step = 0; step < 36; step++) {
         const angle = baseAngle + (i * Math.PI * 2) / Math.max(1, count) + step * (Math.PI / 18);
         const raw = queryArenaBoundary(
@@ -284,9 +285,29 @@ export function generateReachableShardPositions(
           spawn.y + Math.sin(angle) * ringRadius,
           shardMargin
         ).closest;
-        if (isInsideArena(raw.x, raw.y, shardMargin * 0.75) && isClearOfObstacles(raw.x, raw.y)) {
+        if (
+          isInsideArena(raw.x, raw.y, shardMargin) &&
+          isClearOfObstacles(raw.x, raw.y) &&
+          positions.every((p) => distance(raw.x, raw.y, p.x, p.y) >= minDistBetweenShards * 0.5)
+        ) {
           foundFallback = raw;
           break;
+        }
+      }
+      // Pass 2: if spacing cannot be met in a very tight arena, keep containment & obstacles strict
+      if (!foundFallback) {
+        for (let step = 0; step < 36; step++) {
+          const angle = baseAngle + (i * Math.PI * 2) / Math.max(1, count) + step * (Math.PI / 18);
+          const raw = queryArenaBoundary(
+            geom,
+            spawn.x + Math.cos(angle) * ringRadius,
+            spawn.y + Math.sin(angle) * ringRadius,
+            shardMargin
+          ).closest;
+          if (isInsideArena(raw.x, raw.y, shardMargin * 0.75) && isClearOfObstacles(raw.x, raw.y)) {
+            foundFallback = raw;
+            break;
+          }
         }
       }
       if (!foundFallback) {

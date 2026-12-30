@@ -63,6 +63,12 @@ export function resolveSafeSpawn(query: SpawnQuery): Vec2 {
   if (isSpawnCandidateValid(origin.x, origin.y, query)) {
     return { x: origin.x, y: origin.y };
   }
+  if (
+    (Math.abs(origin.x - geom.cx) > 1e-6 || Math.abs(origin.y - geom.cy) > 1e-6) &&
+    isSpawnCandidateValid(geom.cx, geom.cy, query)
+  ) {
+    return { x: geom.cx, y: geom.cy };
+  }
 
   // 2. Deterministic spiral ring search around preferred origin
   const box = getArenaBoundsBox(geom, entityRadius);

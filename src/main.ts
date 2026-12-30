@@ -50,6 +50,11 @@ import {
 } from './ui/fullscreen.ts';
 import { createHudEditor } from './ui/hudEditor.ts';
 import { createScreens } from './ui/screens.ts';
+import {
+  createDevArenaSelector,
+  isDevArenaPreviewLevel,
+  type DevArenaSelectorHandle,
+} from './ui/devArenaSelector.ts';
 import { showWebApkPrompt } from './ui/webApkPrompt.ts';
 
 const app = document.getElementById('app');
@@ -86,6 +91,7 @@ const initialLevel = getLevelById(getLatestUnlockedCampaignLevelId());
 
 let activeUpdateModal: UnifiedModalHandle | null = null;
 let nativeCoordinator: HybridUpdateCoordinator | null = null;
+let devArenaSelector: DevArenaSelectorHandle | null = null;
 
 const openNativeUpdateModal = (ctrl: NativeUpdateController) => {
   if (activeUpdateModal || otaPromptEl) return;
@@ -170,6 +176,7 @@ const engine = new ParadoxEngine(
     onScreenChange: (screen, snap) => {
       screens.showScreen(screen, snap);
       controls.setVisible(screen === 'playing');
+      devArenaSelector?.setVisible(screen === 'menu');
       if (screen === 'menu') {
         if (!document.hidden && !hudEditor?.isOpen()) lobbyDemo.start();
         if (typeof otaManager !== 'undefined') {
@@ -185,12 +192,18 @@ const engine = new ParadoxEngine(
     onRunStarted: ({ levelId, seed }) => {
       activeRunId = `${levelId}-${Date.now()}-${seed}`;
       lastRewardSummary = null;
-      if (engine.getLevel().isCampaign) {
+      const level = engine.getLevel();
+      if (isDevArenaPreviewLevel(level)) return;
+      if (level.isCampaign) {
         recordCampaignAttempt(levelId);
       }
     },
     onRunEnded: ({ victory, stats }) => {
       const level = engine.getLevel();
+      if (isDevArenaPreviewLevel(level)) {
+        lastRewardSummary = null;
+        return;
+      }
       const runId = activeRunId || `${level.id}-${Date.now()}`;
       let summary = applyRunCompletionAtomic(runId, level, stats, victory);
       if (victory && level.chapterId === 'daily-challenge') {
@@ -425,6 +438,14 @@ portraitGate.innerHTML = `
 `;
 
 root.append(screens.hud, controls.root, screens.overlay, hudEditor.root, portraitGate);
+
+if (import.meta.env.DEV || __PARADOX_ARENA_PREVIEW__) {
+  devArenaSelector = createDevArenaSelector((level) => {
+    controls.resetPointers();
+    launchLevelWithTransition(level);
+  });
+  root.appendChild(devArenaSelector.element);
+}
 
 // Prevent accidental scrolling, pull-to-refresh, or pinch-zoom during gameplay or HUD editing
 const preventGesture = (e: Event) => {

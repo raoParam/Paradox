@@ -2,6 +2,7 @@ import { abilityRegistry } from '../abilities.ts';
 import { anomalyRegistry } from '../anomalies.ts';
 import { cursedAbilityRegistry, type FractureConfig } from './fracture.ts';
 import {
+  containsPoint,
   getEffectivePlayArea,
   resolveArenaGeometry,
   type ArenaShape,
@@ -277,17 +278,12 @@ export function validateLevelConfig(cfg: LevelConfig): LevelValidationResult {
       }
     }
     if (f.obstacles) {
-      const spawnX = cfg.arena.width / 2;
-      const spawnY = cfg.arena.height / 2;
+      const spawnX = cfg.arena.spawnHint?.x ?? arenaGeom.cx;
+      const spawnY = cfg.arena.spawnHint?.y ?? arenaGeom.cy;
       for (let i = 0; i < f.obstacles.length; i++) {
         const obs = f.obstacles[i];
         checkPos(`fracture.obstacles[${i}].radius`, obs.radius);
-        if (
-          obs.x - obs.radius < cfg.arena.margin ||
-          obs.x + obs.radius > cfg.arena.width - cfg.arena.margin ||
-          obs.y - obs.radius < cfg.arena.margin ||
-          obs.y + obs.radius > cfg.arena.height - cfg.arena.margin
-        ) {
+        if (!containsPoint(arenaGeom, obs.x, obs.y, obs.radius)) {
           errors.push(`fracture.obstacles[${i}] extends outside playable arena bounds`);
         }
         const spawnDist = Math.hypot(obs.x - spawnX, obs.y - spawnY);

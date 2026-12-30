@@ -9,6 +9,7 @@ import {
 } from '../src/game/arena.ts';
 import {
   clampToArena,
+  generateReachableShardPositions,
   resolveArenaMovement,
 } from '../src/game/collision.ts';
 import {
@@ -175,5 +176,70 @@ describe('Phase 7.1 — Arena Geometry & Math Kernel', () => {
       },
     };
     expect(validateLevelConfig(badHex).ok).toBe(false);
+  });
+
+  it('rejects obstacles outside circle/hex shape even if inside the rectangular box', () => {
+    // Corner (60, 60) is inside the 860x860 rect minus margin=28,
+    // but far outside the inscribed circle (radius=400, centered at 430,430).
+    const badCircleObstacle: LevelConfig = {
+      ...BASELINE_LEVEL_CONFIG,
+      id: 'test-circle-oob-obstacle',
+      arena: { ...BASELINE_LEVEL_CONFIG.arena, shape: 'circle', width: 860, height: 860, margin: 28, radius: 400 },
+      fracture: {
+        obstacles: [{ x: 60, y: 60, radius: 20 }],
+      },
+    };
+    expect(validateLevelConfig(badCircleObstacle).ok).toBe(false);
+
+    const badHexObstacle: LevelConfig = {
+      ...BASELINE_LEVEL_CONFIG,
+      id: 'test-hex-oob-obstacle',
+      arena: { ...BASELINE_LEVEL_CONFIG.arena, shape: 'hex', width: 860, height: 860, margin: 28, radius: 400 },
+      fracture: {
+        obstacles: [{ x: 60, y: 60, radius: 20 }],
+      },
+    };
+    expect(validateLevelConfig(badHexObstacle).ok).toBe(false);
+  });
+
+  it('checks obstacle spawn clearance against spawnHint when provided', () => {
+    const blockedHint: LevelConfig = {
+      ...BASELINE_LEVEL_CONFIG,
+      id: 'test-blocked-hint',
+      arena: { ...BASELINE_LEVEL_CONFIG.arena, shape: 'rect', spawnHint: { x: 250, y: 250 } },
+      fracture: {
+        obstacles: [{ x: 255, y: 250, radius: 25 }],
+      },
+    };
+    expect(validateLevelConfig(blockedHint).ok).toBe(false);
+  });
+
+  it('resolves geometric center on an exact-fit arena when preferred spawn is blocked', () => {
+    const tightGeom = resolveArenaGeometry({ shape: 'circle', width: 200, height: 200, margin: 20, radius: 40 });
+    // effective radius = 20, entityRadius = 20 -> only (100, 100) is valid (spanX=0, spanY=0)
+    const pt = resolveSafeSpawn({
+      geom: tightGeom,
+      entityRadius: 20,
+      preferred: { x: 0, y: 0 },
+    });
+    expect(pt.x).toBeCloseTo(tightGeom.cx, 5);
+    expect(pt.y).toBeCloseTo(tightGeom.cy, 5);
+  });
+
+  it('keeps fallback shards strictly inside shrunk non-rect arenas and avoids stacking', () => {
+    const geom = resolveArenaGeometry({ shape: 'hex', width: 860, height: 860, margin: 28, radius: 390 }, 108);
+    const spawn = { x: geom.cx + geom.apothem * 0.65, y: geom.cy };
+    const positions = generateReachableShardPositions(5, 3, spawn, 777, {
+      geometry: geom,
+      bounds: { shape: 'hex', width: 860, height: 860, margin: 28, radius: 390 },
+      extraInset: 108,
+    });
+    expect(positions).toHaveLength(5);
+    for (const pos of positions) {
+      expect(containsPoint(geom, pos.x, pos.y, 18)).toBe(true);
+    }
+    // Verify not all shards collapsed onto one identical point
+    const unique = new Set(positions.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`));
+    expect(unique.size).toBeGreaterThanOrEqual(4);
   });
 });

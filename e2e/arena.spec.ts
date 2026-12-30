@@ -8,6 +8,8 @@ const VIEWPORTS = [
   { width: 1280, height: 720 },
 ];
 
+const ARENA_SHAPES = ['square', 'rect', 'circle', 'hex'] as const;
+
 for (const vp of VIEWPORTS) {
   test(`renders PARADOX arena cleanly at ${vp.width}×${vp.height} with zero console errors`, async ({ page }) => {
     const errors: string[] = [];
@@ -48,6 +50,56 @@ for (const vp of VIEWPORTS) {
     await page.keyboard.up('KeyD');
     await page.keyboard.up('KeyW');
 
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const shape of ARENA_SHAPES) {
+  test(`exercises ${shape} arena gameplay via dev preview selector with dash, corners, and wall sliding`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto('/');
+
+    const continueBtn = page.locator('[data-web-apk-continue]');
+    if (await continueBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await continueBtn.click();
+    }
+
+    const devBtn = page.locator(`[data-dev-arena="${shape}"]`);
+    await expect(devBtn).toBeVisible();
+    await devBtn.click();
+
+    const canvas = page.locator('#game-canvas');
+    await expect(canvas).toBeVisible();
+
+    // Wait past launch transition and countdown into active play
+    await page.waitForTimeout(2200);
+
+    // Drive diagonally into upper-right corner/wall with dash
+    await page.keyboard.down('KeyD');
+    await page.keyboard.down('KeyW');
+    await page.waitForTimeout(250);
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(350);
+    await page.keyboard.up('KeyW');
+
+    // Slide down the right wall into bottom-right corner
+    await page.keyboard.down('KeyS');
+    await page.waitForTimeout(350);
+    await page.keyboard.up('KeyD');
+    await page.keyboard.down('KeyA');
+    await page.waitForTimeout(250);
+    await page.keyboard.up('KeyA');
+    await page.keyboard.up('KeyS');
+
+    // Verify screenshot buffer is non-empty and canvas still visible
+    const shot = await canvas.screenshot();
+    expect(shot.byteLength).toBeGreaterThan(2000);
     expect(errors).toEqual([]);
   });
 }

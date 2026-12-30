@@ -11,6 +11,7 @@ const webBuildId =
   'bundled';
 
 const updateLabel = process.env.PARADOX_UPDATE_LABEL?.trim() || '';
+const isPreviewArenaEnabled = process.env.VERCEL_ENV === 'preview';
 
 export default defineConfig({
   base: './',
@@ -18,6 +19,10 @@ export default defineConfig({
     __PARADOX_APP_VERSION__: JSON.stringify(pkg.version),
     __PARADOX_WEB_BUILD_ID__: JSON.stringify(webBuildId),
     __PARADOX_UPDATE_LABEL__: JSON.stringify(updateLabel),
+    __PARADOX_ARENA_PREVIEW__: JSON.stringify(isPreviewArenaEnabled),
+  },
+  test: {
+    exclude: ['e2e/**', 'node_modules/**', 'dist/**'],
   },
   build: {
     target: 'es2022',

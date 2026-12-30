@@ -788,9 +788,9 @@ export class ParadoxSimulation {
     let pullVx = 0;
     let pullVy = 0;
     if (this.hasAnomaly('black_hole') && p.dashTicks === 0 && p.ghostTicks === 0) {
-      const center = this.getSpawnPoint();
-      const dx = center.x - p.x;
-      const dy = center.y - p.y;
+      const geom = this.getArenaGeometry(this.currentArenaInset);
+      const dx = geom.cx - p.x;
+      const dy = geom.cy - p.y;
       const d = Math.hypot(dx, dy);
       const pullRadius =
         this.activeAnomaly?.blackHolePullRadius ??
@@ -1345,18 +1345,20 @@ export class ParadoxSimulation {
 
     const p = this.player;
     if (circlesOverlap(p.x, p.y, p.radius, pair.a.x, pair.a.y, pair.radius)) {
-      p.x = pair.b.x;
-      p.y = pair.b.y;
+      const dest = clampToArena(pair.b.x, pair.b.y, p.radius, this.currentArenaInset, this.arenaBounds);
+      p.x = dest.x;
+      p.y = dest.y;
       pair.cooldownTicks = this.activeAnomaly?.portalCooldownTicks ?? 54;
       this.spawnBurst(pair.a.x, pair.a.y, '#22d3ee', 12, 160);
-      this.spawnBurst(pair.b.x, pair.b.y, '#e879f9', 12, 160);
+      this.spawnBurst(dest.x, dest.y, '#e879f9', 12, 160);
       this.audio?.playPortalWarp();
     } else if (circlesOverlap(p.x, p.y, p.radius, pair.b.x, pair.b.y, pair.radius)) {
-      p.x = pair.a.x;
-      p.y = pair.a.y;
+      const dest = clampToArena(pair.a.x, pair.a.y, p.radius, this.currentArenaInset, this.arenaBounds);
+      p.x = dest.x;
+      p.y = dest.y;
       pair.cooldownTicks = this.activeAnomaly?.portalCooldownTicks ?? 54;
       this.spawnBurst(pair.b.x, pair.b.y, '#e879f9', 12, 160);
-      this.spawnBurst(pair.a.x, pair.a.y, '#22d3ee', 12, 160);
+      this.spawnBurst(dest.x, dest.y, '#22d3ee', 12, 160);
       this.audio?.playPortalWarp();
     }
   }
