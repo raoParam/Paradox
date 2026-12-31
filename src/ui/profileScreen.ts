@@ -545,9 +545,36 @@ export function renderProfileScreenInto(
     container.querySelectorAll<HTMLButtonElement>('[data-prof-avatar-opt]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.profAvatarOpt;
-        if (id && setSelectedProfileAvatar(id)) {
-          feedbackMsg = 'Avatar updated.';
-          draw();
+        if (!id || !setSelectedProfileAvatar(id)) return;
+        const nextAvatar = getSelectedProfileAvatar();
+        feedbackMsg = 'Avatar updated.';
+
+        // Update picker selection in place (zero full modal re-render)
+        container.querySelectorAll<HTMLButtonElement>('[data-prof-avatar-opt]').forEach((opt) => {
+          const isActive = opt.dataset.profAvatarOpt === nextAvatar.id;
+          opt.classList.toggle('active', isActive);
+          opt.setAttribute('aria-checked', isActive ? 'true' : 'false');
+        });
+
+        // Update preview portrait in place
+        const previewBox = container.querySelector<HTMLElement>('.prof-cust-preview .prof-avatar-box');
+        if (previewBox) {
+          previewBox.style.setProperty('--av-accent', nextAvatar.accent);
+          previewBox.style.borderColor = `${nextAvatar.accent}cc`;
+          previewBox.style.background = nextAvatar.bg;
+          previewBox.innerHTML = nextAvatar.svg;
+        }
+
+        // Update feedback text without wiping the form or scroll state
+        const controls = container.querySelector<HTMLElement>('.prof-cust-controls');
+        if (controls) {
+          let fb = controls.querySelector<HTMLElement>('.prof-feedback');
+          if (!fb) {
+            fb = document.createElement('div');
+            fb.className = 'prof-feedback';
+            controls.appendChild(fb);
+          }
+          fb.textContent = feedbackMsg;
         }
       });
     });

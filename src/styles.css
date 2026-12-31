@@ -9992,6 +9992,52 @@ h1, h2, h3, h4,
   background: radial-gradient(ellipse at 50% 40%, rgba(7, 8, 10, 0.72), rgba(3, 4, 5, 0.93));
 }
 
+/* Profile: tighter vertical gap between heading and 4 section tabs (decisive on mobile) */
+.prof-v4 {
+  gap: 5px;
+  padding: 10px 16px 12px;
+}
+
+.prof-v4 .sheet-head {
+  margin: 0;
+  padding: 0;
+}
+
+.prof-v4 .cmp-title-wrap {
+  gap: 0;
+}
+
+.prof-v4 .sheet-title {
+  margin: 0;
+  line-height: 1;
+}
+
+.prof-v4 .prof-tabs {
+  margin: 0;
+  padding: 0 0 6px;
+}
+
+.prof-cust-preview .prof-avatar-box {
+  transition: border-color 180ms var(--ease-out), background-color 180ms var(--ease-out);
+}
+
+@media (max-height: 460px) and (orientation: landscape) {
+  .prof-v4 {
+    gap: 4px;
+    padding: 8px 14px 10px;
+  }
+  .prof-v4 .sheet-title {
+    font-size: 20px;
+    line-height: 1;
+  }
+  .prof-v4 .prof-tabs {
+    padding: 0 0 5px;
+  }
+  .prof-v4 .prof-tab-btn {
+    padding: 5px 11px;
+  }
+}
+
 
 
 
