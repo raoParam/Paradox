@@ -74,7 +74,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStepDef[] = Object.freeze([
     accent: '#00e5a0',
     svg: `
       <svg class="ob-svg" viewBox="0 0 260 150" aria-hidden="true">
-        <rect x="14" y="14" width="232" height="122" rx="10" fill="rgba(10,16,24,0.9)" stroke="rgba(0,229,160,0.38)" stroke-width="1.5"/>
+        <rect x="14" y="14" width="232" height="122" rx="10" fill="rgba(10,11,13,0.94)" stroke="rgba(0,229,160,0.38)" stroke-width="1.5"/>
         <line x1="72" y1="14" x2="72" y2="136" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>
         <line x1="130" y1="14" x2="130" y2="136" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
         <line x1="188" y1="14" x2="188" y2="136" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>
@@ -96,7 +96,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStepDef[] = Object.freeze([
     accent: '#fb4567',
     svg: `
       <svg class="ob-svg" viewBox="0 0 260 150" aria-hidden="true">
-        <rect x="14" y="14" width="232" height="122" rx="10" fill="rgba(10,16,24,0.9)" stroke="rgba(251,69,103,0.38)" stroke-width="1.5"/>
+        <rect x="14" y="14" width="232" height="122" rx="10" fill="rgba(10,11,13,0.94)" stroke="rgba(251,69,103,0.38)" stroke-width="1.5"/>
         <path d="M52 106 C80 42, 146 42, 174 102" fill="none" stroke="#fb4567" stroke-width="2" stroke-dasharray="4 4" opacity="0.7"/>
         <polygon class="ob-echo-move" points="108,52 117,68 108,64 99,68" fill="#fb4567"/>
         <circle cx="108" cy="61" r="15" fill="rgba(251,69,103,0.14)" stroke="#fb4567" stroke-width="1" stroke-dasharray="3 3"/>
@@ -116,7 +116,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStepDef[] = Object.freeze([
     accent: '#38bdf8',
     svg: `
       <svg class="ob-svg" viewBox="0 0 260 150" aria-hidden="true">
-        <rect x="14" y="14" width="232" height="122" rx="10" fill="rgba(10,16,24,0.9)" stroke="rgba(56,189,248,0.38)" stroke-width="1.5"/>
+        <rect x="14" y="14" width="232" height="122" rx="10" fill="rgba(10,11,13,0.94)" stroke="rgba(56,189,248,0.38)" stroke-width="1.5"/>
         <line x1="38" y1="75" x2="96" y2="75" stroke="#38bdf8" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
         <line x1="50" y1="68" x2="88" y2="68" stroke="#38bdf8" stroke-width="1.5" stroke-linecap="round" opacity="0.45"/>
         <polygon points="108,65 117,83 108,78 99,83" fill="#00e5a0"/>
@@ -138,7 +138,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStepDef[] = Object.freeze([
     accent: '#fbbf24',
     svg: `
       <svg class="ob-svg" viewBox="0 0 260 150" aria-hidden="true">
-        <rect x="14" y="14" width="232" height="122" rx="10" fill="rgba(10,16,24,0.9)" stroke="rgba(251,191,36,0.38)" stroke-width="1.5"/>
+        <rect x="14" y="14" width="232" height="122" rx="10" fill="rgba(10,11,13,0.94)" stroke="rgba(251,191,36,0.38)" stroke-width="1.5"/>
         <path d="M52 94 C88 94, 92 56, 130 56 C168 56, 172 94, 208 94" fill="none" stroke="rgba(0,229,160,0.45)" stroke-width="3" stroke-linecap="round"/>
         <circle cx="52" cy="94" r="14" fill="#10221d" stroke="#00e5a0" stroke-width="2.2"/>
         <text x="52" y="98" text-anchor="middle" fill="#f5f7fa" font-family="monospace" font-size="10" font-weight="700">01</text>
@@ -162,21 +162,38 @@ export interface OnboardingHandle {
   close: () => void;
 }
 
+let activeCleanup: (() => void) | null = null;
+
+export function isOnboardingOpen(): boolean {
+  return activeCleanup !== null;
+}
+
 export function showOnboardingOverlay(options: OnboardingOptions = {}): OnboardingHandle {
+  if (activeCleanup) {
+    activeCleanup();
+  }
   const existing = document.querySelector('[data-ob-backdrop]');
   if (existing) existing.remove();
 
   let stepIdx = 0;
+  let closed = false;
   const backdrop = document.createElement('div');
   backdrop.className = 'ob-backdrop';
   backdrop.setAttribute('data-ob-backdrop', '1');
 
   const cleanup = () => {
+    if (closed) return;
+    closed = true;
     window.removeEventListener('keydown', onKeyDown);
     backdrop.remove();
+    if (activeCleanup === cleanup) {
+      activeCleanup = null;
+    }
   };
+  activeCleanup = cleanup;
 
   const finish = (launchCampaign: boolean) => {
+    if (closed) return;
     markOnboardingSeen();
     cleanup();
     if (launchCampaign && options.onStartCampaign) {

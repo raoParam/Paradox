@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ONBOARDING_SEEN_KEY,
   ONBOARDING_STEPS,
+  isOnboardingOpen,
   markOnboardingSeen,
   shouldShowOnboarding,
 } from '../src/ui/onboarding.ts';
@@ -34,6 +35,7 @@ describe('First-time onboarding', () => {
 
   it('shows only to brand-new players and never interrupts returning or seen players', () => {
     const storage = createMemoryStorage();
+    expect(isOnboardingOpen()).toBe(false);
     expect(shouldShowOnboarding(storage, false)).toBe(true);
     expect(shouldShowOnboarding(storage, true)).toBe(false);
 
