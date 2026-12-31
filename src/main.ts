@@ -572,7 +572,7 @@ const maybeShowOnboarding = () => {
   if (document.querySelector('[data-web-apk-prompt]')) return;
   showOnboardingOverlay({
     onStartCampaign: () => {
-      const campBtn = document.querySelector<HTMLButtonElement>('[data-mode="campaign"]');
+      const campBtn = document.querySelector<HTMLButtonElement>('[data-lobby-mode="campaign"]');
       campBtn?.click();
       const playBtn = document.querySelector<HTMLButtonElement>('[data-action="play"]');
       playBtn?.click();

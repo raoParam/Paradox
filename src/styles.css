@@ -8385,14 +8385,41 @@ h1, h2, h3, h4,
   .prof-stat-tile strong {
     font-size: 13px;
   }
+  .prof-tab-rewards {
+    gap: 8px;
+  }
+  .prof-rewards-banner {
+    padding: 8px 12px;
+    gap: 10px;
+  }
   .prof-cal-layout {
     grid-template-columns: minmax(0, 1fr) 144px;
+    gap: 8px;
   }
   .prof-cal-days {
     grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
   }
   .prof-cal-card {
     padding: 6px 4px;
+    gap: 2px;
+  }
+  .prof-cal-card .pcc-icon {
+    width: 26px;
+    height: 26px;
+  }
+  .prof-cal-card .pcc-val {
+    font-size: 14px;
+  }
+  .prof-cal-card.grand {
+    padding: 8px 8px;
+  }
+  .prof-cal-card.grand .pcc-icon {
+    width: 34px;
+    height: 34px;
+  }
+  .prof-cal-card.grand .pcc-val {
+    font-size: 19px;
   }
 }
 

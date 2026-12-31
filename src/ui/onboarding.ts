@@ -276,11 +276,11 @@ export function showOnboardingOverlay(options: OnboardingOptions = {}): Onboardi
             }
             ${
               isLast
-                ? `<button type="button" class="arcade-play compact ob-btn-primary" type="button" data-ob-launch>
+                ? `<button type="button" class="arcade-play compact ob-btn-primary" data-ob-launch>
                     <span class="arcade-play-glow" aria-hidden="true"></span>
                     <span class="arcade-play-core">${UI_ICONS.play(13)}<span>PLAY CAMPAIGN</span></span>
                   </button>`
-                : `<button type="button" class="arcade-play compact ob-btn-primary" type="button" data-ob-next>
+                : `<button type="button" class="arcade-play compact ob-btn-primary" data-ob-next>
                     <span class="arcade-play-glow" aria-hidden="true"></span>
                     <span class="arcade-play-core"><span>NEXT</span></span>
                   </button>`
