@@ -403,6 +403,7 @@ export function renderGuideMarkup(activeTab: GuideTabId): string {
           <h2>GUIDE</h2>
         </div>
         <div class="guide-tabs" role="tablist" aria-label="Guide Sections">${tabsHtml}</div>
+        <button class="guide-intro-btn" type="button" data-guide-replay-intro aria-label="Replay quick intro">${UI_ICONS.play(11)}<span>INTRO</span></button>
         <button class="icon-close guide-close-btn" type="button" data-action="back" aria-label="Back to Lobby">${UI_ICONS.back(16)}</button>
       </div>
       <div class="guide-scroll" data-guide-scroll role="tabpanel">

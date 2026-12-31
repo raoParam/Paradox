@@ -52,6 +52,7 @@ import {
 } from './ui/fullscreen.ts';
 import { createHudEditor } from './ui/hudEditor.ts';
 import { createScreens } from './ui/screens.ts';
+import { shouldShowOnboarding, showOnboardingOverlay } from './ui/onboarding.ts';
 import { showWebApkPrompt } from './ui/webApkPrompt.ts';
 
 const app = document.getElementById('app');
@@ -565,6 +566,20 @@ engine.start();
 
 // Non-blocking startup health check + background hybrid (native + OTA) update check.
 // Runs after engine.start() mounts the game loop so broken bundles auto-roll back safely.
+const maybeShowOnboarding = () => {
+  if (engine.sim.screen !== 'menu') return;
+  if (!shouldShowOnboarding()) return;
+  if (document.querySelector('[data-web-apk-prompt]')) return;
+  showOnboardingOverlay({
+    onStartCampaign: () => {
+      const campBtn = document.querySelector<HTMLButtonElement>('[data-mode="campaign"]');
+      campBtn?.click();
+      const playBtn = document.querySelector<HTMLButtonElement>('[data-action="play"]');
+      playBtn?.click();
+    },
+  });
+};
+
 if (isNativeCapacitor) {
   nativeCoordinator = new HybridUpdateCoordinator({
     isNative: true,
@@ -580,11 +595,16 @@ if (isNativeCapacitor) {
   window.setTimeout(() => {
     void runNativeUpdateCheck(false);
   }, 1800);
+  window.setTimeout(() => {
+    maybeShowOnboarding();
+  }, 550);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       void nativeCoordinator?.recheckPermissionOnResume();
     }
   });
 } else {
-  showWebApkPrompt();
+  showWebApkPrompt(undefined, () => {
+    maybeShowOnboarding();
+  });
 }

@@ -114,4 +114,64 @@ describe('Progression celebration queue', () => {
     // Achieving maxCombo = 2 (the capped requirement) with full HP earns 3 stars
     expect(evaluateStarsForRun(stage1, stage1.player.maxHp, 2, true)).toBe(3);
   });
+
+  it('advances queue counter properly across dismissCurrent and mid-batch enqueue', () => {
+    const queue = new CelebrationQueue();
+    const initial = buildRunCelebrations({
+      runId: 'run-dismiss-counter',
+      duplicate: false,
+      persisted: true,
+      xpBefore: 220,
+      xpAfter: 310,
+      unlockedAchievementIds: ['ach-first-clear'],
+      claimedMilestoneIds: ['ms-ch1-half'],
+    });
+
+    queue.enqueue(initial);
+    expect(queue.advance(false)?.kind).toBe('rank_up');
+    expect(queue.progressLabel()).toBe('1 / 3');
+
+    // Simulate clicking NEXT/OK (dismissCurrent -> advance)
+    queue.dismissCurrent();
+    expect(queue.advance(false)?.kind).toBe('milestone');
+    expect(queue.progressLabel()).toBe('2 / 3');
+
+    // Enqueue another item mid-batch
+    const extra = buildRunCelebrations({
+      runId: 'run-dismiss-extra',
+      duplicate: false,
+      persisted: true,
+      xpBefore: 0,
+      xpAfter: 0,
+      unlockedAchievementIds: ['ach-three-star'],
+      claimedMilestoneIds: [],
+    });
+    expect(queue.enqueue(extra)).toBe(true);
+    expect(queue.progressLabel()).toBe('2 / 4');
+
+    queue.dismissCurrent();
+    expect(queue.advance(false)?.kind).toBe('achievement');
+    expect(queue.progressLabel()).toBe('3 / 4');
+
+    queue.dismissCurrent();
+    expect(queue.advance(false)?.kind).toBe('achievement');
+    expect(queue.progressLabel()).toBe('4 / 4');
+
+    queue.dismissCurrent();
+    expect(queue.progressLabel()).toBe('');
+  });
+
+  it('resets paused auto-dismiss state when advancing or clearing notifications', async () => {
+    const { progressionCelebrations } = await import('../src/ui/celebrations.ts');
+    progressionCelebrations.dismissAll();
+    progressionCelebrations.setPausedForTest(true);
+    expect(progressionCelebrations.isPaused()).toBe(true);
+
+    progressionCelebrations.dismissCurrent();
+    expect(progressionCelebrations.isPaused()).toBe(false);
+
+    progressionCelebrations.setPausedForTest(true);
+    progressionCelebrations.dismissAll();
+    expect(progressionCelebrations.isPaused()).toBe(false);
+  });
 });

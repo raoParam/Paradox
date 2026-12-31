@@ -10,6 +10,7 @@ import type {
 } from '../game/types.ts';
 import { ABILITY_ICONS, ANOMALY_ICONS, UI_ICONS, getAchievementIconSvg, getRankInsigniaSvg } from './icons.ts';
 import { renderGuideMarkup, renderGuideSection, type GuideTabId } from './guide.ts';
+import { showOnboardingOverlay } from './onboarding.ts';
 import { renderCampaignMapInto } from './campaignMap.ts';
 import { renderProfileScreenInto } from './profileScreen.ts';
 import { renderStoreScreenInto } from './storeScreen.ts';
@@ -580,6 +581,15 @@ export function createScreens(actions: ScreensActions): ScreensView {
           scrollPanel.innerHTML = renderGuideSection(nextTab);
           scrollPanel.scrollTop = 0;
         }
+      });
+    });
+
+    overlay.querySelector('[data-guide-replay-intro]')?.addEventListener('click', () => {
+      showOnboardingOverlay({
+        onStartCampaign: () => {
+          currentModal = 'campaign';
+          swapView(() => renderCampaignMap());
+        },
       });
     });
 

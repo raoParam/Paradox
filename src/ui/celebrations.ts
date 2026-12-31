@@ -232,6 +232,9 @@ export class CelebrationQueue {
   }
 
   dismissCurrent(): void {
+    if (this.active) {
+      this.batchIndex += 1;
+    }
     this.active = null;
     if (this.queue.length === 0) {
       this.batchTotal = 0;
@@ -259,6 +262,15 @@ class ProgressionCelebrationController {
     this.gameplayGuard = fn;
   }
 
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  setPausedForTest(paused: boolean): void {
+    this.paused = paused;
+    if (paused) this.clearTimer();
+  }
+
   enqueue(items: readonly CelebrationItem[]): void {
     if (items.length === 0) return;
     if (!this.model.enqueue(items)) return;
@@ -278,6 +290,7 @@ class ProgressionCelebrationController {
 
   dismissCurrent(): void {
     this.clearTimer();
+    this.paused = false;
     this.model.dismissCurrent();
     if (this.model.pendingCount() > 0 && !this.gameplayGuard()) {
       this.showNext();
@@ -288,6 +301,7 @@ class ProgressionCelebrationController {
 
   dismissAll(): void {
     this.clearTimer();
+    this.paused = false;
     this.model.clearAll();
     this.render();
   }
@@ -329,6 +343,7 @@ class ProgressionCelebrationController {
 
   private showNext(): void {
     if (this.gameplayGuard()) return;
+    this.paused = false;
     const next = this.model.advance(false);
     this.render();
     if (next) {
